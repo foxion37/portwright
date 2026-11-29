@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-11-30
+
+### Added
+- `portwright.json` in the content home declares which Clients each host should have. `portwright client sync [--dry-run] [--json]` installs what the current host lacks; `client doctor` adds `[DRIFT]` rows (declared-but-missing, installed-but-undeclared) and `--quiet` prints at most one line and always exits 0. The Claude Code SessionStart hook runs the quiet doctor and, in the background, `sessions commit --push --quiet`.
+- Session records: each stdio MCP server process is one session. Preflight rows and drafts land in `_sessions/<date>/<host>_<client>_<id>/` (`session.json`, `ledger.jsonl`, `drafts.jsonl`), created on first use. `portwright sessions list|show|commit` lists, inspects and commits them. `commit` touches only `_sessions/`, holds a lock, and skips a content home that is the code checkout, a detached HEAD, or an in-progress rebase/merge/bisect/cherry-pick. `--push` pushes only when every unpushed commit is a session commit, first rebasing them onto upstream when behind; it never merges, forces, or prompts on the terminal.
+- Optional `provenance` frontmatter on Procedures and Lessons (`session`, `host`, `client`, `model`, `evidence[]`), written by `memory draft … --evidence <url-or-summary>` (repeatable).
+
+### Changed
+- The usage ledger moves from `_local/usage.jsonl` to `_sessions/**/ledger.jsonl`; an existing file moves once into `_sessions/legacy/<host>/ledger.jsonl`. `review` reads the new location.
+- Public export, Hub submissions and the once-only Hub migration strip `provenance`; the bundle guard refuses `_sessions/`; the Hub intake gate holds and the commons builder refuses a note that still carries `provenance`.
+
+### Removed
+- Retired the personal `dual-orchestrator-pane-round` source and approved inventory entry. The consolidated `relay-orchestration` skill and two-Mac installer now live in `foxion37/mac-dotfiles` under `omp/` and `scripts/install-omp-relay.mjs`; do not reinstall the old pane policy.
+
 ## [4.0.2] - 2026-10-03
 ### Fixed
 - The CLI now starts Python in isolated mode and loads its own library explicitly, so project files named `inspect.py`, `json.py` or `portwright.py` cannot shadow CLI imports. The working directory is unchanged, preserving Profile routing.

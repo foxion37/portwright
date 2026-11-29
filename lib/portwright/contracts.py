@@ -152,6 +152,11 @@ def parse_frontmatter(lines: Iterable[str]) -> dict[str, Any]:
                 continue
             key, _, raw_value = stripped.partition(":")
             key = key.strip()
+            flow = _flow_mapping(raw_value)
+            if flow is not None:
+                data[key] = flow
+                current = None
+                continue
             value = _clean_scalar(raw_value)
             current = key
             if value:
@@ -169,6 +174,62 @@ def parse_frontmatter(lines: Iterable[str]) -> dict[str, Any]:
             key, _, raw_value = stripped.partition(":")
             data[current][key.strip()] = _scalar(_clean_scalar(raw_value))
     return data
+
+
+def _flow_mapping(raw_value: str) -> dict[str, Any] | None:
+    """A one-line JSON object value (`key: {"a": 1}`), which is also valid YAML flow style."""
+    text = raw_value.strip()
+    if not text.startswith("{"):
+        return None
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+PROVENANCE_KEYS = ("session", "host", "client", "model", "evidence")
+
+
+def provenance_issues(value: Any) -> list[Issue]:
+    """Check the optional `provenance` block: {session, host, client, model, evidence[]}."""
+    if value is None or value == []:
+        return []  # absent or left blank
+    if not isinstance(value, dict):
+        return [Issue("provenance", "must be a one-line mapping",
+                      'e.g. provenance: {"session": "...", "host": "...", "client": "...", "model": null, "evidence": []}')]
+    issues = [Issue("provenance", f"unknown key {key!r}", "allowed: " + ", ".join(PROVENANCE_KEYS))
+              for key in value if key not in PROVENANCE_KEYS]
+    for key in ("session", "host", "client"):
+        if not isinstance(value.get(key), str) or not value[key].strip():
+            issues.append(Issue(f"provenance.{key}", "must be a non-empty string"))
+    if value.get("model") is not None and not isinstance(value["model"], str):
+        issues.append(Issue("provenance.model", "must be a string or null"))
+    evidence = value.get("evidence", [])
+    if not isinstance(evidence, list) or any(not isinstance(item, str) or not item.strip() for item in evidence):
+        issues.append(Issue("provenance.evidence", "must be a list of non-empty strings"))
+    return issues
+
+
+def strip_provenance(text: str) -> str:
+    """Remove the top-level `provenance` frontmatter key (and its indented continuation
+    lines) so session ids and host names never leave the machine. Everything else is
+    byte-identical; text without a frontmatter block is returned unchanged."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return text
+    end = next((index for index in range(1, len(lines)) if lines[index].strip() == "---"), None)
+    if end is None:
+        return text
+    kept = [lines[0]]
+    dropping = False
+    for raw in lines[1:end]:
+        if raw.strip() and raw == raw.lstrip(" \t"):
+            key = raw.partition(":")[0].strip().strip("\"'") if ":" in raw else ""
+            dropping = key == "provenance"
+        if not dropping:
+            kept.append(raw)
+    return "".join(kept + lines[end:])
 
 
 def _valid_date(value: Any) -> bool:
@@ -437,7 +498,7 @@ class ContractCatalog:
             if key not in data:
                 result.issues.append(Issue(key, "missing required field"))
         for key, definition in schema.get("properties", {}).items():
-            if key not in data:
+            if key not in data or key == "provenance":
                 continue
             value = data[key]
             # A bare `key:` parses as None or [];
@@ -481,6 +542,8 @@ class ContractCatalog:
         for field_name in DATE_FIELDS:
             if field_name in data and not _valid_date(data[field_name]):
                 result.issues.append(Issue(field_name, "must be a real YYYY-MM-DD date"))
+        if "provenance" in schema.get("properties", {}):
+            result.issues.extend(provenance_issues(data.get("provenance")))
 
     def _validate_service(self, result: NoteResult) -> None:
         service_id = result.data.get("id")

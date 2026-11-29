@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shlex
 from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -9,7 +10,7 @@ from .contracts import ContractCatalog, PACKAGE_ROOT, SERVICE_ID_RE
 from .doc_cache import load_document
 from .jev import JevBatch, JevClient
 from .profiles import ProfileRouter, assess_freshness, decide_tier, load_tier_rules
-from .review import Ledger
+from .sessions import SessionContext, current_session, record_preflight
 
 
 Intent = Literal["call", "instruct", "recover"]
@@ -191,11 +192,13 @@ def run_preflight(
     include_trial: bool = False,
     jev: JevClient | None = None,
     engine: Preflight | None = None,
+    session: SessionContext | None = None,
 ) -> PreflightDecision:
     """The one preflight operation: resolve the decision, then record the ledger row.
 
     Every surface (CLI, MCP) calls this, so the ledger never depends on which surface asked.
     `engine` lets a long-lived surface reuse one resolver; it must point at `root`.
+    `session` is the MCP server's own session; without one the CLI joins `current_session(root)`.
     """
     resolver = engine if engine is not None and not hub and not include_trial else Preflight(root, jev, hub=hub, include_trial=include_trial)
     decision = resolver.resolve(
@@ -207,14 +210,16 @@ def run_preflight(
         evidence_fetched_at=evidence_fetched_at,
         evidence_text=evidence_text,
     )
-    Ledger(root).record(
-        service=decision.service_id,
-        profile=(decision.profile or {}).get("id"),
-        freshness=decision.freshness.get("state"),
-        tier=decision.tier,
-        intent=decision.intent,
-        procedure=decision.procedure,
-    )
+    record_preflight(session or current_session(root), {
+        "date": date.today().isoformat(),
+        "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "service": decision.service_id,
+        "profile": (decision.profile or {}).get("id"),
+        "freshness": decision.freshness.get("state"),
+        "tier": decision.tier,
+        "intent": decision.intent,
+        "procedure": decision.procedure,
+    })
     return decision
 
 

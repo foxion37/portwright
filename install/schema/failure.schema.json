@@ -37,6 +37,19 @@
       "type": "string",
       "description": "Profile the failure happened under (optional)."
     },
+    "provenance": {
+      "type": "object",
+      "description": "Optional. Which session produced this draft, written as one line of JSON (also valid YAML flow style): provenance: {\"session\": \"...\", \"host\": \"...\", \"client\": \"...\", \"model\": null, \"evidence\": []}. Personal identifiers: stripped from every public export and Hub submission.",
+      "required": ["session", "host", "client"],
+      "additionalProperties": false,
+      "properties": {
+        "session": {"type": "string", "description": "Session id from _sessions/."},
+        "host": {"type": "string", "description": "Host slug the draft was written on."},
+        "client": {"type": "string", "description": "Client id, e.g. oh-my-pi."},
+        "model": {"type": ["string", "null"], "description": "Model name when known (PORTWRIGHT_MODEL), else null."},
+        "evidence": {"type": "array", "items": {"type": "string"}, "description": "URLs or short summaries backing the note."}
+      }
+    },
     "distributable": {
       "type": "boolean",
       "description": "true = safe to ship via git; false = personal Lesson kept under failures/_private/."

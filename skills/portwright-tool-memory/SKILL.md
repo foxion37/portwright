@@ -36,14 +36,19 @@ Memory is draft first, not auto-final.
 Use the lifecycle interface instead of moving files by hand:
 
 ```bash
-<portwright>/bin/portwright memory draft procedure <service-id>
-<portwright>/bin/portwright memory draft lesson <service-id> <slug>
+<portwright>/bin/portwright memory draft procedure <service-id> --evidence <official-doc-url>
+<portwright>/bin/portwright memory draft lesson <service-id> <slug> --evidence "<error summary or doc url>"
 <portwright>/bin/portwright memory review <draft-path>
 <portwright>/bin/portwright memory promote <draft-path>
 ```
 
 `promote` validates the contract, blocks unresolved root cause or suspected
 secret material, moves the draft, and links a promoted Lesson from its Procedure.
+
+Draft creation records where the knowledge came from: the session, host and
+Client go into a one-line `provenance` field automatically, and each
+`--evidence` (repeatable) is added to it. Pass the official document URL or a
+short redacted error summary; never paste raw logs.
 
 Do not store secrets. Never store tokens, cookies, OAuth codes, private keys, full raw logs, PII, or guessed root causes. Replace sensitive values with `[REDACTED]`.
 

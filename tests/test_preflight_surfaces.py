@@ -1,7 +1,8 @@
 """CLI and MCP must run one preflight operation: same decision, same ledger row.
 
 Both surfaces go through `portwright.preflight.run_preflight`, so a MCP-only caller
-leaves the same usage record the CLI does — and neither surface can drift from the other.
+leaves the same usage record the CLI does (in its own session directory) — and neither
+surface can drift from the other.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 from portwright.mcp import serve  # noqa: E402
+from portwright.sessions import iter_ledger_rows  # noqa: E402
 from tests._v2 import run_cli, write_profile, write_service  # noqa: E402
 
 
@@ -33,15 +35,17 @@ def _mcp_session(home: Path, arguments: dict) -> list[dict]:
 
 
 def _ledger_rows(home: Path) -> list[dict]:
-    path = home / "_local" / "usage.jsonl"
-    if not path.is_file():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return list(iter_ledger_rows(home))
+
+
+def _unstamped(row: dict) -> dict:
+    return {key: value for key, value in row.items() if key != "ts"}
 
 
 class PreflightSurfaceParityTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._env = {key: os.environ.get(key) for key in ("PORTWRIGHT_JEV_FIXTURES", "TYPESAFE_API_KEY")}
+        self._env = {key: os.environ.get(key)
+                     for key in ("PORTWRIGHT_JEV_FIXTURES", "TYPESAFE_API_KEY", "PORTWRIGHT_SESSION", "PORTWRIGHT_CLIENT")}
         for key in self._env:
             os.environ.pop(key, None)  # JEV off: the decision must come from the cache alone
 
@@ -81,10 +85,10 @@ class PreflightSurfaceParityTests(unittest.TestCase):
 
             rows = _ledger_rows(home)
             self.assertEqual(len(rows), 2)
-            self.assertEqual(rows[0], rows[1])
+            self.assertEqual(_unstamped(rows[0]), _unstamped(rows[1]))
             self.assertEqual(
                 set(rows[0]),
-                {"date", "service", "profile", "freshness", "tier", "intent", "procedure"},
+                {"date", "ts", "service", "profile", "freshness", "tier", "intent", "procedure"},
             )
             self.assertEqual(rows[0]["service"], "acme")
             self.assertEqual(rows[0]["intent"], "call")

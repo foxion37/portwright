@@ -10,6 +10,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from .contracts import ContractCatalog, Issue, SERVICE_ID_RE
+from .sessions import current_session, provenance_for, record_draft
 
 
 SLUG_RE = SERVICE_ID_RE
@@ -37,10 +38,20 @@ class MemoryLifecycle:
         self.root = root.resolve()
         self.catalog = ContractCatalog(self.root)
 
-    def create_procedure_draft(self, service_id: str, *, today: date | None = None) -> MemoryResult:
+    def create_procedure_draft(
+        self,
+        service_id: str,
+        *,
+        today: date | None = None,
+        evidence: list[str] | None = None,
+    ) -> MemoryResult:
         self._validate_identity(service_id, "service id")
         stamp = (today or date.today()).isoformat()
         path = self.root / "services" / "_drafts" / f"{service_id}.md"
+        evidence, blocked = self._screen_evidence(path, evidence)
+        if blocked:
+            return blocked
+        session, provenance = self._provenance(evidence)
         text = f'''---
 id: {service_id}
 display_name: "<TODO display name>"
@@ -55,6 +66,7 @@ agent_can:
   - "<TODO actions the Agent performs itself>"
 status: active
 distributable: false
+provenance: {provenance}
 ---
 
 ## 한 줄 요약
@@ -69,7 +81,7 @@ distributable: false
 ## 관련 실패 기록
 - 없음
 '''
-        return self._create_once(path, text)
+        return self._create_draft(path, text, "procedure", session, evidence)
 
     def create_lesson_draft(
         self,
@@ -77,17 +89,23 @@ distributable: false
         slug: str,
         *,
         today: date | None = None,
+        evidence: list[str] | None = None,
     ) -> MemoryResult:
         self._validate_identity(service_id, "service id")
         self._validate_identity(slug, "slug")
         stamp = (today or date.today()).isoformat()
         path = self.root / "failures" / "_drafts" / f"{stamp}-{service_id}-{slug}.md"
+        evidence, blocked = self._screen_evidence(path, evidence)
+        if blocked:
+            return blocked
+        session, provenance = self._provenance(evidence)
         text = f'''---
 date: "{stamp}"
 service: {service_id}
 service_version: "<TODO affected version>"
 status: active
 distributable: false
+provenance: {provenance}
 ---
 
 ## 증상
@@ -102,7 +120,33 @@ unconfirmed
 ## 다음에 할 일
 <TODO reusable Lesson>
 '''
-        return self._create_once(path, text)
+        return self._create_draft(path, text, "lesson", session, evidence)
+
+    def _screen_evidence(self, path: Path, evidence: list[str] | None) -> tuple[list[str], MemoryResult | None]:
+        """Clean evidence and refuse the whole draft if any item matches a secret pattern.
+        Runs before anything is written; the refusal names the --evidence index, never the value."""
+        items = [] if evidence is None else evidence
+        if not isinstance(items, (list, tuple)) or any(not isinstance(item, str) for item in items):
+            raise ValueError("evidence must be a list of strings")
+        issues = tuple(
+            Issue("secret", f"--evidence #{index} looks like secret material; nothing was written")
+            for index, item in enumerate(items, start=1)
+            if any(pattern.search(item) for pattern in SECRET_PATTERNS)
+        )
+        if issues:
+            return [], MemoryResult(path=path, issues=issues)
+        return [item.strip() for item in items if item.strip()], None
+
+    def _provenance(self, evidence: list[str]):
+        """(session, one-line JSON provenance value) for a new draft."""
+        session = current_session(self.root)
+        return session, json.dumps(provenance_for(session, evidence), ensure_ascii=False)
+
+    def _create_draft(self, path: Path, text: str, kind: str, session, evidence: list[str]) -> MemoryResult:
+        result = self._create_once(path, text)
+        if result.created:
+            record_draft(session, path=path.relative_to(self.root).as_posix(), kind=kind, evidence=evidence)
+        return result
 
     def _validate_identity(self, value: str, label: str) -> None:
         if not SLUG_RE.fullmatch(value):

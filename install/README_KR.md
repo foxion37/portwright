@@ -54,7 +54,8 @@ python3 -m venv "$HOME/.venvs/portwright"
 주의: `bin/portwright`는 호출한 쪽의 `PATH`에 있는 `python3`를 실행합니다. AI Client는
 관리 블록의 명령을 **자기 프로세스와 셸**에서 실행하므로 내가 활성화한 venv가 보이지
 않습니다. Client의 `python3`가 3.9 이상이어야 하며 venv는 Client에게 아무 도움이
-되지 않습니다. Claude Code 훅은 `bash`만 실행하고 Python을 쓰지 않습니다.
+되지 않습니다. Claude Code 훅은 `bash` 스크립트지만 조용한 연결 점검과 백그라운드 세션
+커밋을 위해 `bin/portwright`도 부르므로 같은 `python3` 조건이 적용됩니다.
 
 ## 확인과 첫 사용
 
@@ -154,6 +155,30 @@ managed-blocks=1` 같은 줄이 나옵니다. `[PARTIAL]`, `[NOT-INSTALLED]`는 
 인자 없는 `portwright doctor`나 `client doctor`가 전부 초록일 것이라고 기대하지 마세요.
 여덟 Client **전부**를 점검하므로 모두 쓰지 않는 컴퓨터에서는 `[NOT-INSTALLED]`와 함께
 종료 코드 1이 나옵니다. 정상이며 충돌이 아닙니다. 설치한 Client 하나만 확인하세요.
+
+### 여러 호스트와 Client: `portwright.json`
+
+컴퓨터나 Client를 둘 이상 쓰면, 호스트마다 어떤 Client를 연결할지 콘텐츠 홈 맨 위의
+`portwright.json`에 한 번 적어 둡니다([`portwright.example.json`](portwright.example.json)에서 시작).
+
+```json
+{"version": 1, "hosts": {"studio-desk": {"clients": ["oh-my-pi", "claude-code"], "hostnames": ["studio-desk"]}}}
+```
+
+호스트 이름은 `PORTWRIGHT_HOST`가 있으면 그것, 없으면 `hostnames`에 짧은 호스트 이름이 든
+항목, 그것도 없으면 짧은 호스트 이름 자체입니다. 그다음:
+
+```sh
+"$PW/bin/portwright" client sync          # 이 호스트 선언에서 빠진 연결 설치
+"$PW/bin/portwright" client doctor        # [DRIFT] 줄 추가: 선언했는데 없음, 깔렸는데 선언 없음
+```
+
+`portwright.json`이 있으면 Claude Code의 SessionStart 훅이 `client doctor --quiet`를
+돌립니다. 어긋난 게 있을 때만 한 줄을 출력하므로, 처음 `client sync`를 한 뒤로는 doctor를
+직접 칠 일이 없습니다. 같은 훅이 백그라운드로 `sessions commit --push --quiet`도
+실행합니다. `_sessions/`만 커밋하고, 아직 push하지 않은 커밋이 모두 세션 커밋일 때만
+push합니다. 콘텐츠 홈이 코드 클론이거나, HEAD가 브랜치에 붙어 있지 않거나, rebase·merge·bisect
+도중이면 건너뜁니다. MCP 서버 등록은 아직 Client마다 따로 합니다(아래 공통 명령 참고).
 
 ### 설치/제거 동작
 

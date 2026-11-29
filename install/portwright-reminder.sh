@@ -21,4 +21,12 @@ else
   echo "[portwright] reminder unavailable: $BLOCK is missing"
 fi
 
+PORTWRIGHT_BIN="$PACKAGE_HOME/bin/portwright"
+if [ -x "$PORTWRIGHT_BIN" ]; then
+  # One line only when portwright.json and installed Clients drift; failures stay silent.
+  "$PORTWRIGHT_BIN" client doctor --quiet --home "$PW_HOME" 2>/dev/null | head -n 1 || true
+  # Push session records without delaying the session; a missing subcommand is harmless.
+  ("$PORTWRIGHT_BIN" sessions commit --push --quiet --home "$PW_HOME" >/dev/null 2>&1 &) >/dev/null 2>&1 || true
+fi
+
 exit 0

@@ -8,13 +8,13 @@
 - `public`/`company`: v2 inventory for a shared Hub. `content_root` is the commons
   checkout: `services/`, `failures/` and their `trial/` siblings, split into `stable/`
   and `trial/` packages that keep the raw note bytes under `notes/` and carry
-  note-index.json. `skills/`, `_private`, `profiles` and personal approvals are never
+  note-index.json. `skills/`, `_private`, `_sessions`, `profiles` and personal approvals are never
   read in this mode.
 - `audience=None` (API only, historical M1): tracked distributable notes from the code
   root plus packaged and personal skills, v1 inventory and inline SKILL.md assembly.
 
 Output: <out>/<package>/SKILL.md plus its supporting files and, in shared mode, the
-digest-bound note-index.json. Anything under _private, _drafts, _hub, profiles, or
+digest-bound note-index.json. Anything under _private, _drafts, _hub, _sessions, profiles, or
 _evidence is a build failure, as are symlinks, unreadable, binary, or oversized
 resources and notes that fail their mode's contract. Frontmatter uses `name` (==
 directory) and `description` per SEP-2640.
@@ -82,7 +82,7 @@ try:  # optional strict frontmatter check; the publisher is the authoritative ga
 except ImportError:
     _optional_yaml = None
 
-FORBIDDEN_PARTS = {"_private", "_drafts", "_evidence", "_hub", "profiles"}
+FORBIDDEN_PARTS = {"_private", "_drafts", "_evidence", "_hub", "_sessions", "profiles"}
 PACKAGED_SKILLS = ("portwright-tool-use", "portwright-tool-memory")
 PERSONAL_ROOT = "skills/personal"
 RESERVED_NAMES = {"personal", "local", *PACKAGED_SKILLS}  # "local" prefixes portwright-skills local URIs
@@ -266,6 +266,8 @@ def canon_note(relative: str, content_root: Path, excluded: frozenset = frozense
     meta = parsed["metadata"]
     if (hub_contracts.note_id_from_path(relative), meta.get("revision")) in excluded:
         return None
+    if "provenance" in meta:
+        raise SystemExit(f"refusing session provenance in commons note: {relative}")
     text = guard(relative, data, public=True)
     if meta.get("distributable") is not True:
         raise SystemExit(f"commons note lacks distributable: true: {relative}")

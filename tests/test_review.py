@@ -11,9 +11,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from portwright.review import Ledger, collect, prioritize, render, write_report  # noqa: E402
+from portwright.review import collect, ledger_rows, prioritize, render, write_report  # noqa: E402
+from portwright.sessions import SessionContext, record_preflight  # noqa: E402
 
 TODAY = date(2026, 9, 22)
+
+
+def session_for(home: Path) -> SessionContext:
+    directory = home / "_sessions" / date.today().isoformat() / "mini_oh-my-pi_s1"
+    return SessionContext("s1", "mini", "oh-my-pi", None, None, "2026-11-30T00:00:00Z", directory)
+
+
+def record(home: Path, **row: object) -> None:
+    record_preflight(session_for(home), row)
 
 
 def procedure(service: str, *, verified: str = "2026-09-01", body: str = "", evidence: bool = False) -> str:
@@ -68,11 +78,10 @@ class ReviewTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             home = self.home(directory)
             (home / "services" / "acme.md").write_text(procedure("acme"), encoding="utf-8")
-            ledger = Ledger(home)
             for _ in range(3):
-                ledger.record(service="acme", freshness="unknown", tier="confirm", intent="call", procedure="services/acme.md")
+                record(home, service="acme", freshness="unknown", tier="confirm", intent="call", procedure="services/acme.md")
             for _ in range(2):
-                ledger.record(service="ghost", freshness="unknown", tier="confirm", intent="call", procedure=None)
+                record(home, service="ghost", freshness="unknown", tier="confirm", intent="call", procedure=None)
             findings = collect(home, days=90, today=TODAY)
         kinds = {(f.kind, f.service) for f in findings}
         self.assertIn(("no-evidence", "acme"), kinds)
@@ -82,29 +91,26 @@ class ReviewTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             home = self.home(directory)
             (home / "services" / "acme.md").write_text(procedure("acme", evidence=True), encoding="utf-8")
-            ledger = Ledger(home)
             for _ in range(4):
-                ledger.record(service="acme", freshness="unknown", tier="confirm", intent="call", procedure="services/acme.md")
+                record(home, service="acme", freshness="unknown", tier="confirm", intent="call", procedure="services/acme.md")
             findings = collect(home, days=90, today=TODAY)
         self.assertNotIn("no-evidence", [f.kind for f in findings])
 
     def test_ledger_records_metadata_only(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             home = self.home(directory)
-            ledger = Ledger(home)
-            ledger.record(service="acme", profile="p", freshness="fresh", tier="auto", intent="call",
-                          procedure="services/acme.md", cwd="/tmp/private-project", token="shh")
-            row = json.loads(ledger.path.read_text(encoding="utf-8").strip())
-        self.assertEqual(set(row), {"date", "service", "profile", "freshness", "tier", "intent", "procedure"})
+            record(home, service="acme", profile="p", freshness="fresh", tier="auto", intent="call",
+                   procedure="services/acme.md", cwd="/tmp/private-project", token="shh")
+            row = json.loads((session_for(home).directory / "ledger.jsonl").read_text(encoding="utf-8").strip())
+        self.assertEqual(set(row), {"date", "ts", "service", "profile", "freshness", "tier", "intent", "procedure"})
 
     def test_corrupt_ledger_line_is_skipped_not_fatal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             home = self.home(directory)
-            ledger = Ledger(home)
-            ledger.record(service="acme", freshness="fresh", tier="auto", intent="call", procedure="services/acme.md")
-            with ledger.path.open("a", encoding="utf-8") as handle:
+            record(home, service="acme", freshness="fresh", tier="auto", intent="call", procedure="services/acme.md")
+            with (session_for(home).directory / "ledger.jsonl").open("a", encoding="utf-8") as handle:
                 handle.write("{truncated\n")
-            self.assertEqual(len(ledger.entries(90)), 1)
+            self.assertEqual(len(ledger_rows(home, 90)), 1)
 
     def test_stale_procedure_needs_actual_use(self) -> None:
         old = (TODAY - timedelta(days=200)).isoformat()
@@ -112,7 +118,7 @@ class ReviewTest(unittest.TestCase):
             home = self.home(directory)
             (home / "services" / "acme.md").write_text(procedure("acme", verified=old), encoding="utf-8")
             unused = collect(home, days=90, today=TODAY)
-            Ledger(home).record(service="acme", freshness="unknown", tier="confirm", intent="call", procedure="services/acme.md")
+            record(home, service="acme", freshness="unknown", tier="confirm", intent="call", procedure="services/acme.md")
             used = collect(home, days=90, today=TODAY)
         self.assertNotIn("stale", [f.kind for f in unused])
         self.assertIn("stale", [f.kind for f in used])

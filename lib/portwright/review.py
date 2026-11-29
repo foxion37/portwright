@@ -2,16 +2,17 @@
 
 Two sources, both local. The note corpus (`services/`, `failures/`, including the
 `_private` and `_hub` roots) answers "which procedure keeps failing"; the usage
-"which question do I keep asking". Findings are produced by counting, never by a
-model. JEV is optional and may only reorder them.
+ledger answers "which question do I keep asking". Findings are produced by counting,
+never by a model. JEV is optional and may only reorder them.
 
-The ledger records judgment metadata only — service id, profile id, freshness state,
-tier, intent, date. Never arguments, results, paths, or credentials. It lives under a
-gitignored `_local/` root, is never exported, and deleting it breaks nothing.
+The ledger is the set of `_sessions/**/ledger.jsonl` files (see `sessions.py`). It records
+judgment metadata only: service id, profile id, freshness state, tier, intent, Procedure
+path, date. Never arguments, results, paths, or credentials. It is synced through the
+content home's git and refused by the public export; deleting it breaks nothing.
 """
 from __future__ import annotations
 
-import json
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -19,9 +20,9 @@ from typing import Any
 
 from .contracts import ContractCatalog
 from .jev import JevClient
+from .sessions import iter_ledger_rows
 
 LOCAL_ROOT = "_local"
-LEDGER = "usage.jsonl"
 REVIEWS = "reviews"
 STALE_DAYS = 90
 MAX_LEDGER_LINES = 20000
@@ -49,40 +50,11 @@ class Finding:
         return asdict(self)
 
 
-class Ledger:
-    """Append-only preflight metadata. Local, private, disposable."""
-
-    def __init__(self, root: Path):
-        self.path = root.resolve() / LOCAL_ROOT / LEDGER
-
-    def record(self, **entry: Any) -> None:
-        """Best effort: a ledger failure must never break a preflight."""
-        allowed = ("service", "profile", "freshness", "tier", "intent", "procedure")
-        row = {"date": date.today().isoformat(), **{k: entry.get(k) for k in allowed}}
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self.path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-        except OSError:
-            return
-
-    def entries(self, days: int | None = None) -> list[dict[str, Any]]:
-        if not self.path.is_file():
-            return []
-        cutoff = (date.today() - timedelta(days=days)).isoformat() if days else None
-        rows: list[dict[str, Any]] = []
-        try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()[-MAX_LEDGER_LINES:]
-        except OSError:
-            return []
-        for line in lines:
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue  # a truncated write must not poison the review
-            if isinstance(row, dict) and (cutoff is None or str(row.get("date", "")) >= cutoff):
-                rows.append(row)
-        return rows
+def ledger_rows(root: Path, days: int | None = None) -> list[dict[str, Any]]:
+    """Preflight rows from every session ledger, newest MAX_LEDGER_LINES at most, optionally the last `days`."""
+    cutoff = (date.today() - timedelta(days=days)).isoformat() if days else None
+    rows = deque(iter_ledger_rows(root), maxlen=MAX_LEDGER_LINES)
+    return [row for row in rows if cutoff is None or str(row.get("date", "")) >= cutoff]
 
 
 def _corpus(root: Path) -> tuple[dict[str, dict], dict[str, list[tuple[str, dict]]], dict[str, str], dict[str, str]]:
@@ -114,7 +86,7 @@ def collect(root: Path, days: int = 90, today: date | None = None) -> list[Findi
     root = root.resolve()
     stamp = today or date.today()
     procedures, lessons, bodies, paths = _corpus(root)
-    rows = Ledger(root).entries(days)
+    rows = ledger_rows(root, days)
 
     calls: dict[str, int] = {}
     unknown_freshness: dict[str, int] = {}

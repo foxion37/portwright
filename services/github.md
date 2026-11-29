@@ -23,7 +23,7 @@ freshness_evidence:
 공식 문서 갱신 대상은 계정 전환(`gh auth switch`) 설명이다. 다운로드 성공은 PR·merge 등 이 노트의 모든 절차가 재검증되었다는 뜻이 아니다.
 
 ## 정답 절차
-1. `gh auth status`와 `gh api user --jq .login`으로 활성 GitHub 계정을 확인한다.
+1. 여러 계정이 로그인돼 있으면 저장소 소유자로 쓸 계정을 먼저 정하고, 전역 `gh auth switch` 대신 그 명령에만 `GH_TOKEN=$(gh auth token --user <login>)` 을 준다. 계정 대응표는 비공개 노트 `services/_private/accounts.md`. 그다음 `gh auth status`와 `gh api user --jq .login`으로 활성 GitHub 계정을 확인한다.
 2. SSH 원격이면 SSH 인증 계정도 별도로 확인한다. 계정이 다르면 저장소 로컬 설정에만 HTTPS와 `gh auth git-credential`을 적용한다.
 3. 변경 범위와 검증 결과를 확인한 뒤 `git push -u origin <branch>`로 올린다.
 4. `gh pr create --repo <owner>/<repo> --base <base> --head <branch> --title <title> --body-file <file>`로 PR을 만든다.

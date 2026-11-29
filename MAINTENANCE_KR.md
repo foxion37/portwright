@@ -48,13 +48,13 @@
 ## 공개 배포 내보내기 (2026-09-22)
 - 이 저장소는 작업용 비밀 저장소이며 영구히 비공개로 둔다. 지금 `_private/`에 있는 노트들은 한때 공개 경로로 커밋됐으므로 이 히스토리는 공개 저장소의 출발점이 될 수 없다. 공개 저장소는 빈 상태로 새로 만들고, 이 저장소를 포크·복제·히스토리 세탁해서 쓰지 않는다.
 - 먼저 `python3 scripts/export_public.py --dry-run`으로 목록을 확인하고, 그 다음 `python3 scripts/export_public.py --out build/public`으로 만든다. 첫 게시 전에는 출력된 파일 목록을 반드시 검토한다.
-- 대상 선정은 `install/public-export.json`이 기계적으로 한다: 포함 접두어·파일에서 제외 목록을 뺀 뒤, `services/`·`failures/`는 유효하고 `distributable: true`인 노트만 넣는다. `_private`, `_drafts`, `_evidence`, `profiles`는 공용 번들 가드가 거부하며, 심링크·바이너리·대용량·비밀 의심 문자열도 함께 거부한다. `skills/personal/`, `docs/research/`, `.github/`, 개인 스킬 인벤토리·게이트 예외 파일, 개인용 스크립트 2개는 이름으로 제외한다.
+- 대상 선정은 `install/public-export.json`이 기계적으로 한다: 포함 접두어·파일에서 제외 목록을 뺀 뒤, `services/`·`failures/`는 유효하고 `distributable: true`인 노트만 넣는다. `_private`, `_drafts`, `_evidence`, `_sessions`, `profiles`는 공용 번들 가드가 거부하며, 심링크·바이너리·대용량·비밀 의심 문자열도 함께 거부한다. 내보낸 노트에서는 `provenance` frontmatter를 지운다. Hub 제출과 일회성 Hub 이관도 지우고, Hub 접수 게이트는 그래도 남은 노트를 보류하며, commons 번들 빌더는 거부한다. `skills/personal/`, `docs/research/`, `.github/`, 개인 스킬 인벤토리·게이트 예외 파일, 개인용 스크립트 2개는 이름으로 제외한다.
 - 개인 표식은 `substitutions`로 일반화한 뒤 정규식 `personal_markers`로 검사한다. 하나라도 남으면 파일을 한 개도 쓰지 않고 중단한다. 그래서 공개 문서에 개인 표식을 적는 일은 검토 대상이 아니라 빌드 실패다.
 - 검증은 산출물 안에서 자체 테스트를 돌려서 한다: `cd build/public && python3 -m unittest discover -s tests -q`, 그리고 `./bin/portwright check`. 커밋 전에 생성된 `__pycache__`는 지운다. 내보낸 `.gitignore`가 이미 제외하고 있다.
 
 ## 개선 리뷰 (2026-09-22)
 - `bin/portwright review [--days 90] [--json] [--no-jev] [--no-write]`가 다음에 고칠 것을 제안한다. 추측하지 않고 센다. 항목은 교훈이 계속 쌓이는 절차(`procedure-defect`), 절차 없이 반복된 preflight(`cache-gap`), `freshness_evidence.url`이 없는 노트에 반복된 `unknown`(`no-evidence`), 90일 지났는데 계속 쓰이는 노트(`stale`), 절차가 참조하지 않는 활성 교훈(`unlinked-lesson`)이다. 예전에 반복됐지만 지금은 멈춘 실패는 고쳐진 것으로 보고 보고하지 않는다.
-- 신호는 로컬 두 곳에서 온다. 노트 집합은 `_private` 루트를 포함한다. 여기서 실제로 쓰는 노트가 그것들이기 때문이다. `_drafts`만 제외한다. 사용 장부 `_local/usage.jsonl`에는 `preflight` 한 번에 한 줄이 쌓이고, 서비스 id·프로파일 id·신선도·등급·intent·절차 경로만 적는다. 인자·결과·작업 디렉터리·자격증명은 적지 않는다. `_local/`은 gitignore되고 공개 내보내기에서도 제외된다. 지우면 기록만 사라지고 기능은 안 깨지며, 잘린 줄은 치명적 오류가 아니라 건너뛴다.
+- 신호는 로컬 두 곳에서 온다. 노트 집합은 `_private` 루트를 포함한다. 여기서 실제로 쓰는 노트가 그것들이기 때문이다. `_drafts`만 제외한다. 사용 장부는 `_sessions/<날짜>/<호스트>_<Client>_<ID>/ledger.jsonl`이다. `preflight` 한 번에 한 줄이 쌓이고, 서비스 id·프로파일 id·신선도·등급·intent·절차 경로만 적는다. 인자·결과·작업 디렉터리·자격증명은 적지 않는다. stdio MCP 서버 프로세스 하나가 세션 하나다. CLI 호출은 같은 Client 조상을 가진 MCP 세션에 붙고, 없으면 `PORTWRIGHT_SESSION`, 그것도 없으면 날짜별 `cli-<날짜>` 묶음에 들어간다. 세션 폴더는 첫 preflight나 초안이 생길 때만 만들어진다. 예전 `_local/usage.jsonl`은 한 번 `_sessions/legacy/<호스트>/ledger.jsonl`로 옮겨진다. `_sessions/`는 콘텐츠 홈의 비공개 git으로 동기화하는 용도다(`portwright sessions commit [--push]`, Claude Code 훅이 백그라운드로 실행). 공개 내보내기에서는 제외된다. 잘린 줄은 치명적 오류가 아니라 건너뛴다.
 - JEV는 선택이고 한 번의 요청으로 **순서만** 바꿀 수 있다. 항목을 추가·삭제·수정하지 않는다. 자격증명이 없으면 결정적 순서를 유지하고 보고서에 그렇게 적는다.
 - 보고서는 `--no-write`가 아니면 `_local/reviews/<날짜>.md`에 저장된다. 나중 세션이 어떤 제안을 실행했는지 볼 수 있다.
 - 개인 사용이 공개 릴리스를 미는 방식이 이것이다. 아무도 지킬 동기가 없는 일정 대신, 리뷰 결과가 다음 내보내기의 안건이 된다.

@@ -87,7 +87,9 @@ Caveat: `bin/portwright` runs `python3` from the `PATH` of whoever calls it. An
 AI Client launches the command from the managed block in **its own** process
 and shell, where your activated venv is not present. The Client's `python3`
 must therefore itself be 3.9+; the venv adds nothing for the Client. The
-Claude Code hook runs only `bash`, no Python.
+Claude Code hook is a `bash` script that also calls `bin/portwright` (so the
+same `python3` rule applies) for the quiet drift check and the background
+session commit.
 
 ## Check and first use
 
@@ -197,6 +199,34 @@ Do not rely on bare `portwright doctor` or `client doctor` to be all green: they
 check **every** adapter, so on any machine that does not use all eight Clients
 they exit 1 with `[NOT-INSTALLED]` lines. That is expected, not a crash. Check
 only the Client you installed.
+
+### Several hosts and Clients: `portwright.json`
+
+If you use more than one machine or Client, declare once which Clients each
+host should have, in `portwright.json` at the root of your content home
+(start from [`portwright.example.json`](portwright.example.json)):
+
+```json
+{"version": 1, "hosts": {"studio-desk": {"clients": ["oh-my-pi", "claude-code"], "hostnames": ["studio-desk"]}}}
+```
+
+The host is `PORTWRIGHT_HOST` if set, else the entry whose `hostnames` holds
+the short hostname, else the short hostname itself. Then:
+
+```sh
+"$PW/bin/portwright" client sync          # install what this host declares but lacks
+"$PW/bin/portwright" client doctor        # adds [DRIFT] rows: declared-but-missing, installed-but-undeclared
+```
+
+With a `portwright.json`, `client doctor` prints `[DRIFT]` rows after the usual
+per-adapter rows and exits 1 on any drift. The Claude Code SessionStart hook
+runs `client doctor --quiet`, which prints one line only when something
+drifted, so after the first `client sync` you do not run the doctor by hand.
+The same hook runs `sessions commit --push --quiet` in the background: it
+commits only `_sessions/`, and pushes only when every unpushed commit is a
+session commit. It skips a content home that is the code checkout, a detached
+HEAD, or a repository in the middle of a rebase, merge or bisect.
+MCP server registration is still per Client (see the generic command below).
 
 ### Behaviour of install and remove
 

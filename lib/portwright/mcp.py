@@ -12,8 +12,9 @@ from urllib.request import Request
 from .contracts import ContractCatalog, note_location, resource_path
 from .jev import JevClient
 from .preflight import Preflight, run_preflight
-from .hub_sync import config, screen_submission, snapshot, urlopen
+from .hub_sync import config, outbound_submission, screen_submission, snapshot, urlopen
 from .profiles import load_tier_rules
+from .sessions import SessionContext, end_mcp_session, start_mcp_session
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -88,7 +89,7 @@ def _note_path(root: Path, raw: Any, args: dict[str, Any]) -> Path:
     return _catalog(root, args).note_path(raw)
 
 
-def _tool_preflight(root: Path, engine: Preflight, args: dict[str, Any]) -> dict[str, Any]:
+def _tool_preflight(root: Path, engine: Preflight, args: dict[str, Any], session: SessionContext) -> dict[str, Any]:
     service = args.get("service")
     if not isinstance(service, str) or not service:
         raise _InvalidParams("service is required")
@@ -106,6 +107,7 @@ def _tool_preflight(root: Path, engine: Preflight, args: dict[str, Any]) -> dict
         evidence_version=_opt_str(args, "evidence_version"),
         evidence_fetched_at=_opt_str(args, "evidence_fetched_at"),
         engine=engine,
+        session=session,
         hub=args.get("hub"),
         include_trial=args.get("include_trial", False),
     ).to_dict()
@@ -128,6 +130,7 @@ def _relay(root: Path, name: str, args: dict[str, Any]) -> dict[str, Any]:
     selected, settings = config(root)
     if selected is None or not os.environ.get(settings["token_env"]):
         raise _InvalidParams("Hub submission unavailable")
+    args = outbound_submission(name, args)
     decision = screen_submission(name, args)
     if not decision["ok"]:
         return {"error": decision["reason_code"]}
@@ -198,11 +201,13 @@ InvalidParams = _InvalidParams  # raised by tool handlers of any stdio server bu
 
 def run_stdio(stdin, stdout, *, server_name: str, version: str,
               list_tools: Callable[[], list[dict[str, Any]]],
-              call_tool: Callable[[str, dict[str, Any]], Any]) -> None:
+              call_tool: Callable[[str, dict[str, Any]], Any],
+              on_initialize: Callable[[dict[str, Any]], None] | None = None) -> None:
     """Serve newline-delimited JSON-RPC 2.0 MCP until stdin EOF.
 
     ``call_tool`` returns a finished ``tools/call`` result dict. It raises
     ``_InvalidParams`` for bad arguments; any other exception is an internal error.
+    ``on_initialize`` receives the ``initialize`` params; its failure never fails the handshake.
     """
 
     def handle(request: dict[str, Any]) -> dict[str, Any] | None:
@@ -211,6 +216,11 @@ def run_stdio(stdin, stdout, *, server_name: str, version: str,
         params = request.get("params") or {}
         try:
             if method == "initialize":
+                if on_initialize is not None:
+                    try:
+                        on_initialize(params)
+                    except Exception:
+                        pass
                 offered = params.get("protocolVersion")
                 result = {
                     "protocolVersion": offered if offered in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
@@ -261,11 +271,29 @@ def serve(root: Path, *, stdin=None, stdout=None) -> None:
     """Serve preflight, get_note, status and the Hub relay tools until stdin EOF."""
     root = Path(root).resolve()
     engine = Preflight(root)
+    started: list[SessionContext] = []  # this server process is exactly one Client session
+
+    def session() -> SessionContext:
+        if not started:  # a Client that skipped `initialize` still gets a session
+            started.append(start_mcp_session(root, client="unknown", client_version=None))
+        return started[0]
+
+    def on_initialize(params: dict[str, Any]) -> None:
+        if started:
+            return
+        info = params.get("clientInfo")
+        info = info if isinstance(info, dict) else {}
+        name, version = info.get("name"), info.get("version")
+        started.append(start_mcp_session(
+            root,
+            client=name if isinstance(name, str) and name.strip() else "unknown",
+            client_version=version if isinstance(version, str) else None,
+        ))
 
     def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         try:
             if name == "preflight":
-                payload = _tool_preflight(root, engine, args)
+                payload = _tool_preflight(root, engine, args, session())
             elif name == "get_note":
                 path = _note_path(root, args.get("path"), args)
                 relative = path.relative_to(root).as_posix()
@@ -292,5 +320,9 @@ def serve(root: Path, *, stdin=None, stdout=None) -> None:
         except Exception as error:
             return _result(_safe_error(error), is_error=True)
 
-    run_stdio(stdin or sys.stdin, stdout or sys.stdout, server_name="portwright", version=_version(root),
-              list_tools=lambda: TOOLS + _relay_tools(root), call_tool=call_tool)
+    try:
+        run_stdio(stdin or sys.stdin, stdout or sys.stdout, server_name="portwright", version=_version(root),
+                  list_tools=lambda: TOOLS + _relay_tools(root), call_tool=call_tool, on_initialize=on_initialize)
+    finally:
+        for context in started:
+            end_mcp_session(context)

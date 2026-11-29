@@ -46,7 +46,7 @@ SECRET_POLICY_PATH = PACKAGE_ROOT / "install" / "secret-patterns.json"
 IDENTIFIER_POLICY_PATH = PACKAGE_ROOT / "install" / "identifier-policy.json"
 
 KINDS = hub_contracts.KINDS
-FORBIDDEN_METADATA = (*hub_contracts.SERVER_FIELDS, "profile_id", "profile_ids")
+FORBIDDEN_METADATA = (*hub_contracts.SERVER_FIELDS, "profile_id", "profile_ids", "provenance")
 
 # --- generated path allowlist (exact, per-commit set equality is checked as well) ---
 ALLOWED_PATH_RES = (
@@ -2175,7 +2175,9 @@ def _run_migration(run: _RunContext, source: str | Path, evidence_path: str | Pa
         data = source_repo.read(relative) if any(pattern.fullmatch(relative) for pattern in NOTE_PATH_RES[:2]) else None
         if data is None:
             continue
-        text = data.decode("utf-8")
+        from .contracts import strip_provenance
+
+        text = strip_provenance(data.decode("utf-8"))  # session ids and host names stay local
         metadata = _parse_note(text)["metadata"]
         if metadata.get("profile_id") or metadata.get("profile_ids"):
             run.report["skipped"].append({"source_path": relative, "reason_code": "profile_note"})

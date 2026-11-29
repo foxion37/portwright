@@ -9,11 +9,13 @@ from pathlib import Path
 
 from .browser import select_menu
 from .clients import CLIENTS, ClientManager
+from .config import CONFIG_FILE, Config, load_config, resolve_host
 from .contracts import ContractCatalog, PACKAGE_ROOT, render_report, resource_path
 from .jev import JevClient
 from .memory import MemoryLifecycle
 from .preflight import render_decision, run_preflight
-from .review import Ledger, collect, prioritize, render, write_report
+from .review import collect, ledger_rows, prioritize, render, write_report
+from .sessions import commit_sessions, find_sessions, list_sessions, render_list, render_show, session_json
 
 
 def _root(value: str | None) -> Path:
@@ -69,12 +71,28 @@ def _parser() -> argparse.ArgumentParser:
     review.add_argument("--json", action="store_true")
     review.add_argument("--home")
 
+    sessions = sub.add_parser("sessions", help="List, show, or commit the per-session provenance records in _sessions/")
+    sessions_sub = sessions.add_subparsers(dest="sessions_command", required=True)
+    listing = sessions_sub.add_parser("list", help="One line per session: date, host, client, id, preflight and draft counts")
+    listing.add_argument("--days", type=int, default=7, help="Only sessions of the last N days (default 7)")
+    listing.add_argument("--json", action="store_true")
+    listing.add_argument("--home")
+    show = sessions_sub.add_parser("show", help="Print one session with its preflight rows and drafts")
+    show.add_argument("id", help="Session id, or the <host>_<client>_<id> directory name")
+    show.add_argument("--home")
+    commit = sessions_sub.add_parser("commit", help="Commit only _sessions/ in the content home's git; --push also pushes")
+    commit.add_argument("--push", action="store_true", help="Push the current branch if it has an upstream")
+    commit.add_argument("--quiet", action="store_true", help="Print nothing and always exit 0 (for Client hooks)")
+    commit.add_argument("--home")
+
     memory = sub.add_parser("memory", help="Create, review, or promote safe memory drafts")
     memory_sub = memory.add_subparsers(dest="memory_command", required=True)
     draft = memory_sub.add_parser("draft")
     draft.add_argument("kind", choices=("procedure", "lesson"))
     draft.add_argument("service")
     draft.add_argument("slug", nargs="?")
+    draft.add_argument("--evidence", action="append", default=[], metavar="URL_OR_SUMMARY",
+                       help="Source URL or short summary recorded in provenance.evidence (repeatable)")
     draft.add_argument("--home")
     review = memory_sub.add_parser("review")
     review.add_argument("path")
@@ -91,14 +109,21 @@ def _parser() -> argparse.ArgumentParser:
         action.add_argument("client", choices=tuple(CLIENTS))
         action.add_argument("--home")
         action.add_argument("--user-home")
+    sync = client_sub.add_parser("sync", help="Install the Clients portwright.json declares for this host and are not yet wired")
+    sync.add_argument("--home")
+    sync.add_argument("--user-home")
+    sync.add_argument("--dry-run", action="store_true", help="Report what would be installed without changing anything")
+    sync.add_argument("--json", action="store_true")
     doctor = client_sub.add_parser("doctor")
     doctor.add_argument("client", nargs="?", choices=tuple(CLIENTS))
     doctor.add_argument("--home")
     doctor.add_argument("--user-home")
+    doctor.add_argument("--quiet", action="store_true", help="Print one line only on drift between portwright.json and installed Clients; always exit 0")
 
     legacy_doctor = sub.add_parser("doctor", help="Compatibility alias for client doctor plus repository checks")
     legacy_doctor.add_argument("--home")
     legacy_doctor.add_argument("--user-home")
+    legacy_doctor.add_argument("--quiet", action="store_true", help="Run only the quiet Client drift check")
 
     models = sub.add_parser("models", help="Show the task-class to model-tier routing table agents should follow")
     models.add_argument("--json", action="store_true")
@@ -212,7 +237,7 @@ def _review(args: argparse.Namespace) -> int:
     findings = collect(root, days=args.days)
     jev = None if args.no_jev else JevClient.from_env()
     findings, order = prioritize(findings, jev)
-    rows = len(Ledger(root).entries(args.days))
+    rows = len(ledger_rows(root, args.days))
     text = render(findings, days=args.days, ledger_rows=rows, order=order)
     if args.json:
         print(json.dumps({"days": args.days, "ledger_rows": rows, "order": order,
@@ -223,6 +248,32 @@ def _review(args: argparse.Namespace) -> int:
         path = write_report(root, text)
         print(f"saved: {path.relative_to(root)}")
     return 0
+
+
+def _sessions(args: argparse.Namespace) -> int:
+    root = _root(args.home)
+    if args.sessions_command == "list":
+        summaries = list_sessions(root, days=args.days)
+        if args.json:
+            print(json.dumps([session_json(item, root) for item in summaries], ensure_ascii=False, indent=2))
+        else:
+            print(render_list(summaries, args.days))
+        return 0
+    if args.sessions_command == "show":
+        matches = find_sessions(root, args.id)
+        if not matches:
+            raise ValueError(f"no session with id {args.id!r} (see: portwright sessions list)")
+        print("\n\n".join(render_show(item) for item in matches))
+        return 0
+    try:
+        result = commit_sessions(root, push=args.push)
+    except (OSError, RuntimeError, ValueError):
+        if args.quiet:
+            return 0
+        raise
+    if not args.quiet:
+        print("\n".join(result.lines))
+    return 0 if result.ok or args.quiet else 1
 
 
 def _browser(args: argparse.Namespace) -> int:
@@ -253,11 +304,11 @@ def _memory(args: argparse.Namespace) -> int:
         if args.kind == "lesson":
             if not args.slug:
                 raise ValueError("lesson draft requires a slug")
-            result = lifecycle.create_lesson_draft(args.service, args.slug)
+            result = lifecycle.create_lesson_draft(args.service, args.slug, evidence=args.evidence)
         else:
             if args.slug:
                 raise ValueError("procedure draft does not accept a slug")
-            result = lifecycle.create_procedure_draft(args.service)
+            result = lifecycle.create_procedure_draft(args.service, evidence=args.evidence)
         if not result.ok:
             print(f"DRAFT BLOCKED: {result.path}")
             for issue in result.issues:
@@ -290,10 +341,91 @@ def _memory(args: argparse.Namespace) -> int:
     return 1
 
 
+def _declared_clients(root: Path) -> tuple[Config | None, str, tuple[str, ...] | None]:
+    config = load_config(root)
+    host = resolve_host(config)
+    entry = config.hosts.get(host) if config else None
+    return config, host, (entry.clients if entry else None)
+
+
+def _drift(manager: ClientManager, root: Path, only: str | None) -> tuple[str, list[tuple[str, str]]] | None:
+    """Return (host, [(client_id, 'missing'|'undeclared'|'host')]) or None when there is no portwright.json."""
+    config, host, declared = _declared_clients(root)
+    if config is None:
+        return None
+    if declared is None:
+        return host, [(host, "host")]
+    rows: list[tuple[str, str]] = []
+    for client_id in CLIENTS:
+        if only and client_id != only:
+            continue
+        if CLIENTS[client_id].mode == "manual":
+            continue
+        state = manager.inspect(client_id).state
+        if client_id in declared and state != "ok":
+            rows.append((client_id, "missing"))
+        elif client_id not in declared and state in {"ok", "partial"}:
+            rows.append((client_id, "undeclared"))
+    return host, rows
+
+
+def _client_sync(args: argparse.Namespace, root: Path, manager: ClientManager) -> int:
+    config, host, declared = _declared_clients(root)
+    if config is None:
+        print(f"portwright: {root / CONFIG_FILE} not found; create it from install/portwright.example.json "
+              "(per-host Client list) and run `portwright client sync` again", file=sys.stderr)
+        return 1
+    if declared is None:
+        print(f"portwright: host {host!r} is not declared in {CONFIG_FILE}; add it under \"hosts\" "
+              "or list this machine's short hostname in its \"hostnames\", or set PORTWRIGHT_HOST", file=sys.stderr)
+        return 1
+    results: list[dict[str, str]] = []
+    for client_id in declared:
+        health = manager.inspect(client_id)
+        if health.state == "ok":
+            results.append({"client": client_id, "status": "already-ok", "detail": health.detail})
+        elif args.dry_run:
+            results.append({"client": client_id, "status": "would-install", "detail": health.detail})
+        else:
+            try:
+                health = manager.install(client_id)
+            except (OSError, RuntimeError, ValueError) as error:
+                results.append({"client": client_id, "status": "failed", "detail": str(error)})
+                continue
+            status = {"ok": "installed", "action-required": "action-required"}.get(health.state, "failed")
+            results.append({"client": client_id, "status": status, "detail": health.detail})
+    if args.json:
+        print(json.dumps({"host": host, "dry_run": args.dry_run, "clients": results}, ensure_ascii=False))
+    else:
+        print(f"host: {host}")
+        for row in results:
+            print(f"[{row['status'].upper()}] {row['client']}: {row['detail']}")
+    return 1 if any(row["status"] == "failed" for row in results) else 0
+
+
+def _quiet_doctor(manager: ClientManager, root: Path, only: str | None) -> int:
+    try:
+        found = _drift(manager, root, only)
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"[portwright] 연결 확인 실패: {error} (portwright client doctor)")
+        return 0
+    if not found or not found[1]:
+        return 0
+    host, rows = found
+    words = {"missing": "누락", "undeclared": "미선언", "host": "호스트 선언 없음"}
+    parts = [f"{name} {words[kind]}" if kind != "host" else f"{host} {words[kind]}" for name, kind in rows]
+    print(f"[portwright] 연결 어긋남: {', '.join(parts)} (portwright client sync)")
+    return 0
+
+
 def _client(args: argparse.Namespace) -> int:
     root = _root(args.home)
     user_home = Path(args.user_home).expanduser().resolve() if args.user_home else Path.home()
     manager = ClientManager(root, user_home)
+    if args.client_command == "sync":
+        return _client_sync(args, root, manager)
+    if args.client_command == "doctor" and getattr(args, "quiet", False):
+        return _quiet_doctor(manager, root, args.client)
     if args.client_command == "install":
         healths = [manager.install(args.client)]
     elif args.client_command == "remove":
@@ -304,21 +436,41 @@ def _client(args: argparse.Namespace) -> int:
         healths = manager.inspect_all()
     for health in healths:
         print(f"[{health.state.upper()}] {health.client_id}: {health.detail}")
+    drifted = False
+    if args.client_command == "doctor":
+        found = _drift(manager, root, args.client)
+        if found is None:
+            print(f"[HINT] {CONFIG_FILE} not found in {root}; declare per-host Clients to enable drift checks "
+                  "(see install/portwright.example.json)")
+        else:
+            host, rows = found
+            for name, kind in rows:
+                drifted = True
+                if kind == "host":
+                    print(f"[DRIFT] host {host}: not declared in {CONFIG_FILE} (add it, or set PORTWRIGHT_HOST / hostnames)")
+                elif kind == "missing":
+                    print(f"[DRIFT] {name}: declared for host {host} but not installed (portwright client sync)")
+                else:
+                    print(f"[DRIFT] {name}: installed but not declared for host {host} (add it to {CONFIG_FILE} or remove it)")
     if args.client_command in {"doctor", "install"}:
-        return 1 if any(health.state in {"partial", "not-installed"} for health in healths) else 0
+        unhealthy = any(health.state in {"partial", "not-installed"} for health in healths)
+        return 1 if unhealthy or drifted else 0
     return 0
 
 
 def _doctor(args: argparse.Namespace) -> int:
     root = _root(args.home)
-    report = ContractCatalog(root).validate_workspace(include_drafts=True)
-    print(render_report(report))
     namespace = argparse.Namespace(
         home=str(root),
         user_home=args.user_home,
         client_command="doctor",
         client=None,
+        quiet=args.quiet,
     )
+    if args.quiet:
+        return _client(namespace)
+    report = ContractCatalog(root).validate_workspace(include_drafts=True)
+    print(render_report(report))
     client_code = _client(namespace)
     return 0 if report.ok and client_code == 0 else 1
 
@@ -347,6 +499,8 @@ def main(argv: list[str] | None = None) -> int:
             return _update(args)
         if args.command == "review":
             return _review(args)
+        if args.command == "sessions":
+            return _sessions(args)
         if args.command == "mcp":
             from .mcp import serve
 

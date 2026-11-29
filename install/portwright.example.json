@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hosts": {
+    "studio-desk": {
+      "clients": ["oh-my-pi", "claude-code", "codex"],
+      "hostnames": ["example-studio"]
+    },
+    "travel-laptop": {
+      "clients": ["oh-my-pi", "claude-code"],
+      "hostnames": ["example-laptop"]
+    }
+  }
+}

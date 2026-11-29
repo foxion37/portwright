@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from . import hub_contracts as hc
-from .contracts import PACKAGE_ROOT
+from .contracts import PACKAGE_ROOT, strip_provenance
 from .memory import SECRET_PATTERNS
 
 HUBS = ("public", "company")
@@ -425,6 +425,14 @@ def sync(root: Path, hub: str | None = None, *, include_trial: bool = False, off
         _write_new(root, temp, hc.canonical_json(state))
         _replace(root, temp, "_local/hub/state.json")
         return {"status": "synced", "hub": selected, "commit": item["commit"], "synced_at": item["synced_at"], "notes": len(staged)}
+
+
+def outbound_submission(name: str, payload: dict) -> dict:
+    """The payload that may leave the machine: local-only `provenance` (session ids, host
+    names) is removed from a submitted note body before screening and sending."""
+    if isinstance(payload, dict) and isinstance(payload.get("body"), str):
+        return {**payload, "body": strip_provenance(payload["body"])}
+    return payload
 
 
 def screen_submission(name: str, payload: dict) -> dict:
