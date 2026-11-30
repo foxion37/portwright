@@ -335,7 +335,7 @@ The output line becomes `Profile: demo-app (github example-org, env none, db sql
 | **Notes MCP** (`portwright`) | `"$PW/bin/portwright" mcp --home "$PORTWRIGHT_HOME"` | `preflight`, `get_note`, `status` | no note edits; like the CLI, `preflight` appends a local usage record under `_local/` (gitignored; `review` reads it; deleting it breaks nothing) |
 | **Skills MCP** (`portwright-skills`) | `"$PW/bin/portwright" skills serve --home "$PORTWRIGHT_HOME"` | `search_skills`, `load_skill`, `read_skill_file`, `create_skill`, `update_skill` | `create_skill` and `update_skill` write to your local skill folders |
 
-Both are local stdio servers with no network listener. Use the generic command/arguments in the [install guide](install/README.md) and your Client's own MCP documentation to register them; `client install` does not register MCP servers. To see the Notes MCP work without a Client:
+Both are local stdio servers with no network listener. Use the generic command/arguments in the [install guide](install/README.md) and your Client's own MCP documentation to register them. For Claude Code, Oh My Pi and Codex, `client install`/`client sync` register both servers for you (`~/.claude.json`, `~/.omp/agent/mcp.json`, a managed region in `~/.codex/config.toml`) and `client doctor` reports `mcp=ok|missing|stale`. To see the Notes MCP work without a Client:
 
 ```sh
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}' | "$PW/bin/portwright" mcp --home "$PORTWRIGHT_HOME"

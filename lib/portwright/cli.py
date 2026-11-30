@@ -102,19 +102,23 @@ def _parser() -> argparse.ArgumentParser:
     promote.add_argument("--replace", action="store_true")
     promote.add_argument("--home")
 
-    client = sub.add_parser("client", help="Install, remove, or inspect Client adapters")
+    client = sub.add_parser("client", help="Install, remove, or inspect Client adapters and their MCP server registration")
     client_sub = client.add_subparsers(dest="client_command", required=True)
+    install_help = {
+        "install": "Wire a Client: instructions, skills or hook, and the portwright and portwright-skills MCP servers",
+        "remove": "Unwire a Client; removes only the portwright and portwright-skills MCP server entries",
+    }
     for name in ("install", "remove"):
-        action = client_sub.add_parser(name)
+        action = client_sub.add_parser(name, help=install_help[name])
         action.add_argument("client", choices=tuple(CLIENTS))
         action.add_argument("--home")
         action.add_argument("--user-home")
-    sync = client_sub.add_parser("sync", help="Install the Clients portwright.json declares for this host and are not yet wired")
+    sync = client_sub.add_parser("sync", help="Install the Clients portwright.json declares for this host and are not yet wired (MCP servers included)")
     sync.add_argument("--home")
     sync.add_argument("--user-home")
     sync.add_argument("--dry-run", action="store_true", help="Report what would be installed without changing anything")
     sync.add_argument("--json", action="store_true")
-    doctor = client_sub.add_parser("doctor")
+    doctor = client_sub.add_parser("doctor", help="Report Client wiring, including mcp=ok|missing|stale, and drift from portwright.json")
     doctor.add_argument("client", nargs="?", choices=tuple(CLIENTS))
     doctor.add_argument("--home")
     doctor.add_argument("--user-home")
@@ -124,6 +128,13 @@ def _parser() -> argparse.ArgumentParser:
     legacy_doctor.add_argument("--home")
     legacy_doctor.add_argument("--user-home")
     legacy_doctor.add_argument("--quiet", action="store_true", help="Run only the quiet Client drift check")
+
+    status_page = sub.add_parser("status", help="Render one self-contained static HTML status page from the content home")
+    status_page.add_argument("--home")
+    status_page.add_argument("--out", help="Output file (default: <home>/_local/status.html)")
+    status_page.add_argument("--days", type=int, default=30, help="Window for sessions, preflights and drafts (default 30)")
+    status_page.add_argument("--user-home")
+    status_page.add_argument("--open", action="store_true", help="Open the page in the default browser")
 
     models = sub.add_parser("models", help="Show the task-class to model-tier routing table agents should follow")
     models.add_argument("--json", action="store_true")
@@ -514,6 +525,15 @@ def main(argv: list[str] | None = None) -> int:
             return _client(args)
         if args.command == "doctor":
             return _doctor(args)
+        if args.command == "status":
+            from .status_page import open_page, write_status
+
+            user_home = Path(args.user_home).expanduser().resolve() if args.user_home else None
+            page = write_status(_root(args.home), Path(args.out) if args.out else None, days=args.days, user_home=user_home)
+            print(page)
+            if args.open:
+                open_page(page)
+            return 0
     except (OSError, RuntimeError, ValueError) as error:
         print(f"portwright: {error}", file=sys.stderr)
         return 2

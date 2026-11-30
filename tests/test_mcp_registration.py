@@ -1,0 +1,541 @@
+"""MCP server registration: client install/sync/remove/doctor for claude-code, oh-my-pi and codex."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+from portwright import cli  # noqa: E402
+from portwright.clients import MCP_END, MCP_SERVERS, MCP_START  # noqa: E402
+from portwright.contracts import PACKAGE_ROOT  # noqa: E402
+
+try:
+    import tomllib
+except ImportError:  # Python < 3.11
+    tomllib = None
+
+COMMAND = str(PACKAGE_ROOT / "bin" / "portwright")
+CLIENT_IDS = ("claude-code", "oh-my-pi", "codex")
+
+
+class McpBase(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        self.home = base / "content"
+        self.user = base / "user"
+        self.home.mkdir()
+        self.user.mkdir()
+        env = mock.patch.dict(os.environ, {}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("PORTWRIGHT_HOST", None)
+        os.environ.pop("PORTWRIGHT_HOME", None)
+        self.args = ("--home", str(self.home), "--user-home", str(self.user))
+        self.claude = self.user / ".claude.json"
+        self.omp = self.user / ".omp" / "agent" / "mcp.json"
+        self.codex = self.user / ".codex" / "config.toml"
+
+    def run_cli(self, *argv: str) -> tuple[int, str]:
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue() + err.getvalue()
+
+    def client(self, action: str, client_id: str) -> tuple[int, str]:
+        return self.run_cli("client", action, client_id, *self.args)
+
+    def install_all(self) -> None:
+        for client_id in CLIENT_IDS:
+            code, text = self.client("install", client_id)
+            self.assertEqual(code, 0, text)
+
+    def entries(self, *, typed: bool) -> dict[str, dict[str, object]]:
+        launches = {
+            "portwright": ["mcp", "--home", str(self.home)],
+            "portwright-skills": ["skills", "serve", "--home", str(self.home)],
+        }
+        out: dict[str, dict[str, object]] = {}
+        for name, args in launches.items():
+            entry: dict[str, object] = {"type": "stdio"} if typed else {}
+            entry["command"] = COMMAND
+            entry["args"] = args
+            out[name] = entry
+        return out
+
+    def region(self) -> str:
+        return (
+            f"{MCP_START}\n"
+            "[mcp_servers.portwright]\n"
+            f'command = "{COMMAND}"\n'
+            f'args = ["mcp", "--home", "{self.home}"]\n'
+            "\n"
+            "[mcp_servers.portwright-skills]\n"
+            f'command = "{COMMAND}"\n'
+            f'args = ["skills", "serve", "--home", "{self.home}"]\n'
+            f"{MCP_END}\n"
+        )
+
+    @staticmethod
+    def servers(path: Path) -> dict[str, object]:
+        return json.loads(path.read_text(encoding="utf-8"))["mcpServers"]
+
+    @staticmethod
+    def backups(path: Path) -> list[Path]:
+        return sorted(path.parent.glob(f"{path.name}.bak-*"))
+
+    @staticmethod
+    def write_json(path: Path, data: object) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    @staticmethod
+    def write_text(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+class InstallTest(McpBase):
+    def test_fresh_install_writes_both_entries_for_each_client(self) -> None:
+        for client_id in CLIENT_IDS:
+            code, text = self.client("install", client_id)
+            self.assertEqual(code, 0, text)
+            self.assertIn(f"[OK] {client_id}:", text)
+            self.assertIn("mcp=ok", text)
+        self.assertEqual(self.servers(self.claude), self.entries(typed=True))
+        self.assertEqual(self.servers(self.omp), self.entries(typed=False))
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), self.region())
+        if tomllib is not None:
+            parsed = tomllib.loads(self.codex.read_text(encoding="utf-8"))["mcp_servers"]
+            expected = {name: {"command": entry["command"], "args": entry["args"]}
+                        for name, entry in self.entries(typed=False).items()}
+            self.assertEqual(parsed, expected)
+
+    def test_only_the_three_mcp_clients_are_touched(self) -> None:
+        for client_id in ("gemini-cli", "hermes", "opencode", "vscode"):
+            code, text = self.client("install", client_id)
+            self.assertEqual(code, 0, text)
+            self.assertNotIn("mcp=", text)
+        self.assertFalse(self.claude.exists() or self.omp.exists() or self.codex.exists())
+
+    def test_other_keys_and_servers_are_preserved(self) -> None:
+        claude_before = {
+            "numStartups": 7,
+            "theme": "dark",
+            "projects": {"/tmp/x": {"allowedTools": [], "history": [{"display": "한글"}], "ratio": 0.5}},
+            "mcpServers": {"keep": {"type": "stdio", "command": "keep", "args": ["a"]}},
+        }
+        omp_before = {"$schema": "x", "disabledServers": ["d"], "mcpServers": {"keep": {"command": "keep"}}}
+        self.write_json(self.claude, claude_before)
+        self.write_json(self.omp, omp_before)
+        for client_id in ("claude-code", "oh-my-pi"):
+            code, text = self.client("install", client_id)
+            self.assertEqual(code, 0, text)
+        for path, before, typed in ((self.claude, claude_before, True), (self.omp, omp_before, False)):
+            with self.subTest(path=path.name):
+                after = json.loads(path.read_text(encoding="utf-8"))
+                servers = after.pop("mcpServers")
+                expected = dict(before)
+                kept = expected.pop("mcpServers")
+                self.assertEqual(after, expected)
+                self.assertEqual(servers["keep"], kept["keep"])
+                self.assertEqual(list(servers)[0], "keep")
+                self.assertEqual({name: servers[name] for name in MCP_SERVERS}, self.entries(typed=typed))
+                backups = self.backups(path)
+                self.assertEqual(len(backups), 1)
+                self.assertEqual(json.loads(backups[0].read_text(encoding="utf-8")), before)
+
+    def test_json_without_a_servers_object_gains_one(self) -> None:
+        self.write_json(self.claude, {"numStartups": 1})
+        self.write_text(self.omp, "")
+        for client_id in ("claude-code", "oh-my-pi"):
+            self.assertEqual(self.client("install", client_id)[0], 0)
+        self.assertEqual(json.loads(self.claude.read_text(encoding="utf-8"))["numStartups"], 1)
+        self.assertEqual(self.servers(self.claude), self.entries(typed=True))
+        self.assertEqual(self.servers(self.omp), self.entries(typed=False))
+
+    def test_codex_keeps_user_text_and_appends_the_region(self) -> None:
+        original = 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "y"\n'
+        self.write_text(self.codex, original)
+        code, text = self.client("install", "codex")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), f"{original}\n{self.region()}")
+        backups = self.backups(self.codex)
+        self.assertEqual([path.read_text(encoding="utf-8") for path in backups], [original])
+
+
+class IdempotenceTest(McpBase):
+    def snapshot(self, paths: tuple[Path, ...]) -> dict[Path, tuple[bytes, int, int]]:
+        return {path: (path.read_bytes(), path.stat().st_mtime_ns, path.stat().st_ino) for path in paths}
+
+    def test_rerun_does_not_rewrite_files(self) -> None:
+        self.install_all()
+        paths = (self.claude, self.omp, self.codex)
+        before = self.snapshot(paths)
+        self.install_all()
+        self.assertEqual(self.snapshot(paths), before)
+        for path in paths:
+            self.assertEqual(self.backups(path), [], path.name)
+
+    def test_matching_entries_in_any_formatting_are_left_alone(self) -> None:
+        compact = json.dumps({"mcpServers": self.entries(typed=True)}, separators=(",", ":"))
+        self.write_text(self.claude, compact)
+        untyped = json.dumps({"mcpServers": self.entries(typed=False)}, indent=4)
+        self.write_text(self.omp, untyped)
+        for client_id in ("claude-code", "oh-my-pi"):
+            code, text = self.client("install", client_id)
+            self.assertEqual(code, 0, text)
+            self.assertIn("mcp=ok", text)
+        self.assertEqual(self.claude.read_text(encoding="utf-8"), compact)
+        self.assertEqual(self.omp.read_text(encoding="utf-8"), untyped)
+        self.assertEqual(self.backups(self.claude) + self.backups(self.omp), [])
+
+    def test_codex_region_with_crlf_endings_is_left_alone(self) -> None:
+        text = "model = 'x'\r\n\r\n" + self.region().replace("\n", "\r\n")
+        self.codex.parent.mkdir(parents=True)
+        self.codex.write_bytes(text.encode("utf-8"))
+        code, output = self.client("install", "codex")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.codex.read_bytes(), text.encode("utf-8"))
+        self.assertEqual(self.backups(self.codex), [])
+
+
+class StaleTest(McpBase):
+    def test_stale_json_entry_is_replaced_with_backup(self) -> None:
+        for client_id, path, typed in (("claude-code", self.claude, True), ("oh-my-pi", self.omp, False)):
+            with self.subTest(client=client_id):
+                old = {"mcpServers": {
+                    "portwright": {"command": "/old/bin/portwright", "args": ["mcp"], "env": {"A": "1"}},
+                    "keep": {"command": "k"},
+                }}
+                self.write_json(path, old)
+                _, text = self.client("doctor", client_id)
+                self.assertIn("mcp=stale", text)
+                code, text = self.client("install", client_id)
+                self.assertEqual(code, 0, text)
+                self.assertIn("mcp=ok", text)
+                servers = self.servers(path)
+                self.assertEqual({name: servers[name] for name in MCP_SERVERS}, self.entries(typed=typed))
+                self.assertEqual(servers["keep"], {"command": "k"})
+                backups = self.backups(path)
+                self.assertEqual(len(backups), 1)
+                self.assertEqual(json.loads(backups[0].read_text(encoding="utf-8")), old)
+
+    def test_same_command_with_other_args_is_stale(self) -> None:
+        entries = self.entries(typed=False)
+        entries["portwright-skills"]["args"] = ["skills", "serve", "--home", "/elsewhere"]
+        self.write_json(self.omp, {"mcpServers": entries})
+        self.assertIn("mcp=stale", self.client("doctor", "oh-my-pi")[1])
+        self.client("install", "oh-my-pi")
+        self.assertEqual(self.servers(self.omp), self.entries(typed=False))
+
+    def test_codex_region_edited_by_hand_is_replaced_in_place(self) -> None:
+        before = 'model = "x"\n\n'
+        after = '\n[profiles.fast]\nmodel = "y"\n'
+        stale = self.region().replace('args = ["mcp", "--home", ', 'args = ["mcp", "--other", ', 1)
+        self.write_text(self.codex, f"{before}{stale}{after}")
+        self.assertIn("mcp=stale", self.client("doctor", "codex")[1])
+        code, text = self.client("install", "codex")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), f"{before}{self.region()}{after}")
+        backups = self.backups(self.codex)
+        self.assertEqual([path.read_text(encoding="utf-8") for path in backups], [f"{before}{stale}{after}"])
+
+
+class CodexConflictTest(McpBase):
+    CONFLICTS = (
+        '[mcp_servers.portwright]\ncommand = "mine"\n',
+        '[mcp_servers.portwright-skills]\ncommand = "mine"\nargs = []\n',
+        '[mcp_servers."portwright"]\ncommand = "mine"\n',
+        '[mcp_servers.portwright.env]\nTOKEN = "x"\n',
+        '[mcp_servers]\nportwright = { command = "mine" }\n',
+        'mcp_servers = { portwright = { command = "mine" } }\n',
+    )
+
+    def test_tables_outside_the_region_are_refused_and_nothing_changes(self) -> None:
+        for conflict in self.CONFLICTS:
+            with self.subTest(conflict=conflict):
+                self.write_text(self.codex, f'model = "x"\n{conflict}')
+                code, text = self.client("install", "codex")
+                self.assertEqual(code, 2, text)
+                self.assertIn("portwright: refusing to modify", text)
+                self.assertIn("outside", text)
+                self.assertEqual(self.codex.read_text(encoding="utf-8"), f'model = "x"\n{conflict}')
+                self.assertEqual(self.backups(self.codex), [])
+                self.assertFalse((self.user / ".codex" / "AGENTS.md").exists())
+                self.assertFalse((self.user / ".codex" / "skills").exists())
+                self.assertIn("mcp=stale", self.client("doctor", "codex")[1])
+
+    def test_conflict_next_to_a_managed_region_is_refused(self) -> None:
+        text = f'{self.region()}\n[mcp_servers.portwright]\ncommand = "mine"\n'
+        self.write_text(self.codex, text)
+        code, output = self.client("install", "codex")
+        self.assertEqual(code, 2, output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+
+    def test_sync_reports_the_conflict_as_failed_and_continues(self) -> None:
+        self.write_json(self.home / "portwright.json", {
+            "version": 1, "hosts": {"mini": {"clients": ["codex", "oh-my-pi"]}},
+        })
+        os.environ["PORTWRIGHT_HOST"] = "mini"
+        conflict = '[mcp_servers.portwright]\ncommand = "mine"\n'
+        self.write_text(self.codex, conflict)
+        code, text = self.run_cli("client", "sync", "--json", *self.args)
+        self.assertEqual(code, 1, text)
+        rows = {row["client"]: row for row in json.loads(text)["clients"]}
+        self.assertEqual(rows["codex"]["status"], "failed")
+        self.assertIn("outside", rows["codex"]["detail"])
+        self.assertEqual(rows["oh-my-pi"]["status"], "installed")
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), conflict)
+
+    def test_lookalikes_are_not_conflicts(self) -> None:
+        original = (
+            "# [mcp_servers.portwright] used to live here\n"
+            'notes = """\n[mcp_servers.portwright]\n"""\n'
+            "\n"
+            '[mcp_servers.portwright-extra]\ncommand = "x"\n'
+            "\n"
+            '[mcp_servers.other]\ncommand = "y"\n'
+        )
+        self.write_text(self.codex, original)
+        code, text = self.client("install", "codex")
+        self.assertEqual(code, 0, text)
+        installed = self.codex.read_text(encoding="utf-8")
+        self.assertEqual(installed, f"{original}\n{self.region()}")
+        if tomllib is not None:
+            servers = tomllib.loads(installed)["mcp_servers"]
+            self.assertEqual(sorted(servers), ["other", "portwright", "portwright-extra", "portwright-skills"])
+        code, text = self.client("remove", "codex")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), original)
+
+
+class RemoveTest(McpBase):
+    def test_remove_deletes_only_the_two_entries(self) -> None:
+        claude_before = {"numStartups": 3, "mcpServers": {"keep": {"type": "stdio", "command": "keep", "args": []}}}
+        omp_before = {"mcpServers": {"keep": {"command": "keep"}}, "extra": [1, 2]}
+        codex_before = 'model = "x"\n\n[mcp_servers.other]\ncommand = "y"\n'
+        self.write_json(self.claude, claude_before)
+        self.write_json(self.omp, omp_before)
+        self.write_text(self.codex, codex_before)
+        self.install_all()
+        for client_id in CLIENT_IDS:
+            code, text = self.client("remove", client_id)
+            self.assertEqual(code, 0, text)
+            self.assertNotIn("mcp=ok", text)
+        self.assertEqual(json.loads(self.claude.read_text(encoding="utf-8")), claude_before)
+        self.assertEqual(json.loads(self.omp.read_text(encoding="utf-8")), omp_before)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), codex_before)
+        self.assertTrue(self.backups(self.claude) and self.backups(self.omp) and self.backups(self.codex))
+
+    def test_remove_drops_hand_made_entries_of_the_same_names_only(self) -> None:
+        data = {"mcpServers": {
+            "portwright": {"command": "/old", "args": []},
+            "portwright-skills": {"command": "/old", "args": []},
+            "portwright-extra": {"command": "/extra"},
+        }}
+        self.write_json(self.omp, data)
+        code, text = self.client("remove", "oh-my-pi")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.servers(self.omp), {"portwright-extra": {"command": "/extra"}})
+
+    def test_remove_without_files_creates_nothing(self) -> None:
+        for client_id in CLIENT_IDS:
+            code, text = self.client("remove", client_id)
+            self.assertEqual(code, 0, text)
+        self.assertFalse(self.claude.exists())
+        self.assertFalse((self.user / ".omp").exists())
+        self.assertFalse(self.codex.exists())
+
+    def test_remove_leaves_conflicting_codex_tables_alone(self) -> None:
+        text = 'model = "x"\n\n[mcp_servers.portwright]\ncommand = "mine"\n'
+        self.write_text(self.codex, text)
+        code, output = self.client("remove", "codex")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+
+
+class DoctorTest(McpBase):
+    def test_doctor_shows_mcp_state_and_health(self) -> None:
+        code, text = self.client("doctor", "oh-my-pi")
+        self.assertEqual(code, 1, text)
+        self.assertIn("[NOT-INSTALLED] oh-my-pi: managed-blocks=0, mcp=missing", text)
+        self.client("install", "oh-my-pi")
+        code, text = self.client("doctor", "oh-my-pi")
+        self.assertEqual(code, 0, text)
+        self.assertIn("[OK] oh-my-pi: managed-blocks=1, mcp=ok", text)
+        self.write_json(self.omp, {"mcpServers": {"portwright": {"command": "/old"}}})
+        code, text = self.client("doctor", "oh-my-pi")
+        self.assertEqual(code, 1, text)
+        self.assertIn("[PARTIAL] oh-my-pi: managed-blocks=1, mcp=stale", text)
+        self.write_json(self.omp, {"mcpServers": {}})
+        self.assertIn("mcp=missing", self.client("doctor", "oh-my-pi")[1])
+
+    def test_one_missing_entry_is_missing_and_a_mismatch_beats_it(self) -> None:
+        entries = self.entries(typed=False)
+        self.write_json(self.omp, {"mcpServers": {"portwright": entries["portwright"]}})
+        self.assertIn("mcp=missing", self.client("doctor", "oh-my-pi")[1])
+        self.write_json(self.omp, {"mcpServers": {"portwright": entries["portwright"], "portwright-skills": {"command": "x"}}})
+        self.assertIn("mcp=stale", self.client("doctor", "oh-my-pi")[1])
+
+    def test_mcp_only_wiring_is_partial_and_full_doctor_lists_three_clients(self) -> None:
+        self.write_json(self.claude, {"mcpServers": self.entries(typed=True)})
+        code, text = self.client("doctor", "claude-code")
+        self.assertEqual(code, 1, text)
+        self.assertIn("[PARTIAL] claude-code:", text)
+        self.assertIn("SessionStart-hook=missing, mcp=ok", text)
+        code, text = self.run_cli("client", "doctor", *self.args)
+        self.assertEqual(text.count("mcp="), 3, text)
+
+    def test_unreadable_targets_report_stale_instead_of_crashing_doctor(self) -> None:
+        self.write_text(self.claude, "{not json")
+        self.write_text(self.codex, f"{MCP_START}\n")
+        self.assertIn("mcp=stale", self.client("doctor", "claude-code")[1])
+        self.assertIn("mcp=stale", self.client("doctor", "codex")[1])
+
+
+class RefusalTest(McpBase):
+    def test_malformed_json_is_refused_and_nothing_changes(self) -> None:
+        for client_id, path in (("claude-code", self.claude), ("oh-my-pi", self.omp)):
+            for text in ("{not json", '{"mcpServers": []}', "[]"):
+                with self.subTest(client=client_id, text=text):
+                    self.write_text(path, text)
+                    code, output = self.client("install", client_id)
+                    self.assertEqual(code, 2, output)
+                    self.assertTrue(output.startswith("portwright: "), output)
+                    self.assertEqual(path.read_text(encoding="utf-8"), text)
+                    self.assertEqual(self.backups(path), [])
+                    code, output = self.client("remove", client_id)
+                    self.assertEqual(code, 2, output)
+                    self.assertEqual(path.read_text(encoding="utf-8"), text)
+        self.assertFalse((self.user / ".claude").exists())
+        self.assertFalse((self.omp.parent / "AGENTS.md").exists())
+
+    def test_unbalanced_codex_markers_are_refused(self) -> None:
+        cases = (
+            f"{MCP_START}\n[mcp_servers.portwright]\n",
+            f"{MCP_END}\n",
+            f"{MCP_START}\n{MCP_END}\n{MCP_START}\n{MCP_END}\n",
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                self.write_text(self.codex, text)
+                code, output = self.client("install", "codex")
+                self.assertEqual(code, 2, output)
+                self.assertIn("portwright: unbalanced", output)
+                self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+                self.assertEqual(self.backups(self.codex), [])
+                self.assertFalse((self.user / ".codex" / "AGENTS.md").exists())
+                self.assertEqual(self.client("remove", "codex")[0], 2)
+
+    @unittest.skipIf(tomllib is None, "TOML syntax validation needs Python 3.11+")
+    def test_invalid_toml_is_refused(self) -> None:
+        self.write_text(self.codex, "model = \n")
+        code, output = self.client("install", "codex")
+        self.assertEqual(code, 2, output)
+        self.assertIn("portwright: invalid TOML", output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), "model = \n")
+        self.assertEqual(self.client("remove", "codex")[0], 2)
+
+    def test_refused_mcp_target_leaves_the_rest_of_the_client_unwired(self) -> None:
+        self.write_text(self.claude, "{not json")
+        code, _ = self.client("install", "claude-code")
+        self.assertEqual(code, 2)
+        self.assertFalse((self.user / ".claude" / "settings.json").exists())
+        self.assertFalse((self.user / ".claude" / "skills").exists())
+
+
+class SyncTest(McpBase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.write_json(self.home / "portwright.json", {
+            "version": 1, "hosts": {"mini": {"clients": list(CLIENT_IDS)}},
+        })
+        os.environ["PORTWRIGHT_HOST"] = "mini"
+
+    def sync(self, *extra: str) -> tuple[int, dict[str, str]]:
+        code, text = self.run_cli("client", "sync", "--json", *extra, *self.args)
+        return code, {row["client"]: row["status"] for row in json.loads(text)["clients"]}
+
+    def test_sync_registers_servers_and_is_then_a_no_op(self) -> None:
+        code, rows = self.sync()
+        self.assertEqual((code, rows), (0, {client_id: "installed" for client_id in CLIENT_IDS}))
+        self.assertEqual(self.servers(self.claude), self.entries(typed=True))
+        self.assertEqual(self.servers(self.omp), self.entries(typed=False))
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), self.region())
+        before = {path: path.read_bytes() for path in (self.claude, self.omp, self.codex)}
+        code, rows = self.sync()
+        self.assertEqual((code, rows), (0, {client_id: "already-ok" for client_id in CLIENT_IDS}))
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_sync_repairs_a_client_that_only_lacks_mcp(self) -> None:
+        self.install_all()
+        self.write_json(self.omp, {"mcpServers": {}})
+        code, text = self.run_cli("client", "sync", "--dry-run", *self.args)
+        self.assertEqual(code, 0, text)
+        self.assertIn("[WOULD-INSTALL] oh-my-pi:", text)
+        self.assertIn("mcp=missing", text)
+        self.assertEqual(self.servers(self.omp), {})
+        code, text = self.run_cli("client", "doctor", "--quiet", *self.args)
+        self.assertEqual(code, 0)
+        self.assertIn("oh-my-pi", text)
+        code, rows = self.sync()
+        self.assertEqual((code, rows["oh-my-pi"], rows["claude-code"], rows["codex"]), (0, "installed", "already-ok", "already-ok"))
+        self.assertEqual(self.servers(self.omp), self.entries(typed=False))
+
+
+class EdgeCaseTest(McpBase):
+    def test_fence_lookalikes_do_not_hide_a_conflicting_table(self) -> None:
+        for line in ("notify = ['say \"\"\"']", "x = 1 # \"\"\""):
+            with self.subTest(line=line):
+                text = f'{line}\n\n[mcp_servers.portwright]\ncommand = "mine"\n'
+                self.write_text(self.codex, text)
+                with mock.patch("portwright.clients.tomllib", None):
+                    code, output = self.client("install", "codex")
+                self.assertEqual(code, 2, output)
+                self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+
+    def test_lone_surrogate_in_json_survives_install(self) -> None:
+        self.write_text(self.omp, '{"history":["x\\ud83d"]}')
+        code, output = self.client("install", "oh-my-pi")
+        self.assertEqual(code, 0, output)
+        raw = self.omp.read_bytes().decode("utf-8")
+        self.assertIn("x\\ud83d", raw)
+        self.assertEqual(self.servers(self.omp), self.entries(typed=False))
+
+    def test_remove_restores_json_without_servers_key(self) -> None:
+        self.write_json(self.omp, {"a": 1})
+        self.assertEqual(self.client("install", "oh-my-pi")[0], 0)
+        self.assertEqual(self.client("remove", "oh-my-pi")[0], 0)
+        self.assertEqual(json.loads(self.omp.read_text(encoding="utf-8")), {"a": 1})
+
+    def test_remove_deletes_files_it_emptied(self) -> None:
+        self.install_all()
+        for client_id in CLIENT_IDS:
+            self.assertEqual(self.client("remove", client_id)[0], 0)
+        self.assertFalse(self.omp.exists())
+        self.assertFalse(self.codex.exists())
+
+    def test_crlf_codex_config_round_trips(self) -> None:
+        original = b'model = "x"\r\n\r\n[other]\r\nk = 1\r\n'
+        self.codex.parent.mkdir(parents=True, exist_ok=True)
+        self.codex.write_bytes(original)
+        self.assertEqual(self.client("install", "codex")[0], 0)
+        installed = self.codex.read_bytes()
+        self.assertNotIn(b"\n", installed.replace(b"\r\n", b""))
+        self.assertEqual(self.client("remove", "codex")[0], 0)
+        self.assertEqual(self.codex.read_bytes(), original)
+
+
+if __name__ == "__main__":
+    unittest.main()

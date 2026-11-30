@@ -178,7 +178,7 @@ managed-blocks=1` 같은 줄이 나옵니다. `[PARTIAL]`, `[NOT-INSTALLED]`는 
 직접 칠 일이 없습니다. 같은 훅이 백그라운드로 `sessions commit --push --quiet`도
 실행합니다. `_sessions/`만 커밋하고, 아직 push하지 않은 커밋이 모두 세션 커밋일 때만
 push합니다. 콘텐츠 홈이 코드 클론이거나, HEAD가 브랜치에 붙어 있지 않거나, rebase·merge·bisect
-도중이면 건너뜁니다. MCP 서버 등록은 아직 Client마다 따로 합니다(아래 공통 명령 참고).
+도중이면 건너뜁니다. Claude Code, Oh My Pi, Codex는 sync가 `portwright`, `portwright-skills` MCP 서버도 등록합니다. 다른 Client는 여전히 손으로 등록합니다(아래 공통 명령 참고). `portwright status [--open]`은 노트·세션·호스트별 연결·최근 학습 근거를 정적 HTML 한 장(`_local/status.html`)으로 만듭니다.
 
 ### 설치/제거 동작
 

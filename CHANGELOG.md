@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-11-30
+
+### Added
+- `client install`/`client sync` register the `portwright` and `portwright-skills` stdio MCP servers for Claude Code (`~/.claude.json`), Oh My Pi (`~/.omp/agent/mcp.json`) and Codex (managed region in `~/.codex/config.toml`); `client doctor` reports `mcp=ok|missing|stale`, stale entries are replaced with a backup, `client remove` drops only these two entries.
+- `portwright status [--out PATH] [--days N] [--open]` renders one self-contained HTML page (notes, sessions, per-host Client wiring, top services, stale notes, recent evidence) to `_local/status.html`. No server, no network.
+
 ## [4.1.0] - 2026-11-30
 
 ### Added

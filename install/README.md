@@ -226,7 +226,7 @@ The same hook runs `sessions commit --push --quiet` in the background: it
 commits only `_sessions/`, and pushes only when every unpushed commit is a
 session commit. It skips a content home that is the code checkout, a detached
 HEAD, or a repository in the middle of a rebase, merge or bisect.
-MCP server registration is still per Client (see the generic command below).
+For Claude Code, Oh My Pi and Codex, sync also registers the `portwright` and `portwright-skills` MCP servers; other Clients still register them by hand (see the generic command below). `portwright status [--open]` renders a static HTML overview of notes, sessions, per-host wiring and recent evidence to `_local/status.html`.
 
 ### Behaviour of install and remove
 

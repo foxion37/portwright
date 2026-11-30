@@ -1,0 +1,200 @@
+"""Static, self-contained HTML status page rendered from the content home (no server, no network)."""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from datetime import date, datetime, timedelta
+from html import escape
+from pathlib import Path
+from typing import Any
+
+from .clients import ClientManager
+from .config import load_config, resolve_host
+from .contracts import PACKAGE_ROOT, parse_frontmatter, split_frontmatter
+from .sessions import DRAFTS_FILE, SESSIONS_DIR, _read_jsonl, iter_ledger_rows, list_sessions
+
+STALE_DAYS = 90
+TOP_SERVICES = 15
+RECENT_DRAFTS = 20
+RECENT_SESSIONS = 50
+UNKNOWN_FLAG = 2
+
+CSS = """
+:root{color-scheme:light dark;--bg:#fff;--fg:#1c1c1e;--mut:#6b6b70;--line:#d9d9de;--card:#f5f5f7;--warn:#b25b00}
+@media (prefers-color-scheme:dark){:root{--bg:#161618;--fg:#ececf0;--mut:#9a9aa2;--line:#35353a;--card:#202024;--warn:#ffb24d}}
+body{margin:0;padding:24px;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto}h1{font-size:22px}h2{font-size:17px;margin-top:32px;border-bottom:1px solid var(--line);padding-bottom:4px}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top;word-break:break-word}
+th{color:var(--mut);font-weight:600}.mut{color:var(--mut)}.warn{color:var(--warn);font-weight:600}
+.cards{display:flex;flex-wrap:wrap;gap:10px}.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 14px;min-width:120px}
+.card b{display:block;font-size:22px}code{font-family:ui-monospace,Menlo,monospace;font-size:13px}
+"""
+
+
+def _e(value: object) -> str:
+    return escape("" if value is None else str(value))
+
+
+def _table(headers: list[str], rows: list[list[object]], empty: str) -> str:
+    if not rows:
+        return f'<p class="mut">{_e(empty)}</p>'
+    head = "".join(f"<th>{_e(item)}</th>" for item in headers)
+    body = "".join("<tr>" + "".join(f"<td>{cell if isinstance(cell, _Raw) else _e(cell)}</td>" for cell in row) + "</tr>" for row in rows)
+    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+
+
+class _Raw(str):
+    """Already-escaped markup."""
+
+
+def _notes(directory: Path, *, recursive: bool = False) -> list[Path]:
+    if not directory.is_dir():
+        return []
+    pattern = directory.rglob("*.md") if recursive else directory.glob("*.md")
+    return sorted(path for path in pattern if path.is_file() and not path.is_symlink() and not path.name.startswith("_"))
+
+
+def _frontmatter(path: Path) -> dict[str, Any]:
+    try:
+        lines, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return {}
+    return parse_frontmatter(lines) if lines is not None else {}
+
+
+def _counts(home: Path) -> dict[str, int]:
+    services, failures = home / "services", home / "failures"
+    return {
+        "procedures": len(_notes(services)),
+        "lessons": len(_notes(failures)),
+        "private": len(_notes(services / "_private")) + len(_notes(failures / "_private")),
+        "drafts": len(_notes(services / "_drafts")) + len(_notes(failures / "_drafts")),
+    }
+
+
+def _stale_notes(home: Path, today: date) -> list[list[object]]:
+    cutoff = today - timedelta(days=STALE_DAYS)
+    found: list[tuple[str, str, int]] = []
+    for directory in (home / "services", home / "services" / "_private"):
+        for path in _notes(directory):
+            raw = _frontmatter(path).get("last_verified")
+            try:
+                verified = date.fromisoformat(str(raw))
+            except ValueError:
+                continue
+            if verified < cutoff:
+                found.append((verified.isoformat(), path.relative_to(home).as_posix(), (today - verified).days))
+    return [[rel, stamp, f"{age}일"] for stamp, rel, age in sorted(found)]
+
+
+def _draft_rows(home: Path) -> list[dict[str, Any]]:
+    base = home / SESSIONS_DIR
+    rows: list[dict[str, Any]] = []
+    if not base.is_dir():
+        return rows
+    for current, dirs, names in os.walk(base, followlinks=False):
+        dirs[:] = sorted(name for name in dirs if not (Path(current) / name).is_symlink())
+        path = Path(current) / DRAFTS_FILE
+        if DRAFTS_FILE in names and not path.is_symlink():
+            rows.extend(_read_jsonl(path))
+    rows.sort(key=lambda row: str(row.get("ts", "")))
+    return rows
+
+
+def _clients_section(home: Path, user_home: Path) -> str:
+    try:
+        config = load_config(home)
+    except ValueError as error:
+        return f'<p class="warn">portwright.json: {_e(error)}</p>'
+    if config is None:
+        return '<p class="mut">portwright.json 이 없습니다. 콘텐츠 홈에 호스트별 Client 선언을 만들면 여기에 표시됩니다.</p>'
+    current = resolve_host(config)
+    manager = ClientManager(home, user_home)
+    rows: list[list[object]] = []
+    for name, host in config.hosts.items():
+        here = name == current
+        for client_id in host.clients or ("-",):
+            state, detail = "", ""
+            if here and client_id != "-":
+                try:
+                    health = manager.inspect(client_id)
+                    state, detail = health.state, health.detail
+                except (OSError, RuntimeError, ValueError) as error:
+                    state, detail = "error", str(error)
+            rows.append([name + (" (현재)" if here else ""), client_id, state or "-", detail or "-"])
+    note = "" if current in config.hosts else f'<p class="mut">현재 호스트 {_e(current)} 는 portwright.json 에 선언되어 있지 않습니다.</p>'
+    return note + _table(["호스트", "Client", "상태", "상세"], rows, "선언된 호스트가 없습니다.")
+
+
+def render_status(home: Path, *, days: int = 30, user_home: Path | None = None, today: date | None = None) -> str:
+    home = Path(home).resolve()
+    today = today or date.today()
+    user_home = user_home or Path.home()
+    cutoff = (today - timedelta(days=days)).isoformat()
+
+    counts = _counts(home)
+    sessions = list_sessions(home, days=days, today=today)
+    ledger = [row for row in iter_ledger_rows(home) if str(row.get("date", "")) >= cutoff]
+    drafts_all = _draft_rows(home)
+    drafts_window = [row for row in drafts_all if str(row.get("ts", ""))[:10] >= cutoff]
+
+    cards = [("절차", counts["procedures"]), ("교훈", counts["lessons"]), ("비공개", counts["private"]), ("초안 노트", counts["drafts"]),
+             (f"세션 ({days}일)", len(sessions)), (f"preflight ({days}일)", len(ledger)), (f"학습 초안 ({days}일)", len(drafts_window))]
+    summary = '<div class="cards">' + "".join(f'<div class="card"><b>{_e(n)}</b>{_e(label)}</div>' for label, n in cards) + "</div>"
+
+    session_rows = [[s.date, s.host, s.client, s.id, s.preflights, s.drafts] for s in sessions[:RECENT_SESSIONS]]
+
+    usage: dict[str, dict[str, int]] = {}
+    for row in ledger:
+        service = str(row.get("service") or "")
+        if service:
+            stats = usage.setdefault(service, {"total": 0})
+            stats["total"] += 1
+            key = str(row.get("freshness") or "unknown")
+            stats[key] = stats.get(key, 0) + 1
+    service_rows: list[list[object]] = []
+    for service, stats in sorted(usage.items(), key=lambda item: (-item[1]["total"], item[0]))[:TOP_SERVICES]:
+        mix = ", ".join(f"{k} {v}" for k, v in sorted(stats.items()) if k != "total")
+        unknown = stats.get("unknown", 0)
+        flag = _Raw(f'<span class="warn">unknown {unknown}회 반복</span>') if unknown >= UNKNOWN_FLAG else "-"
+        service_rows.append([service, stats["total"], mix, flag])
+
+    draft_rows = [[row.get("ts", ""), row.get("path", ""), row.get("kind", ""),
+                   "; ".join(str(item) for item in row["evidence"]) if isinstance(row.get("evidence"), list) else row.get("evidence", "")]
+                  for row in reversed(drafts_all[-RECENT_DRAFTS:])]
+
+    stale = _stale_notes(home, today)
+    generated = datetime.now().strftime("%Y-%m-%d %H:%M")
+    sections = [
+        ("요약", summary),
+        ("호스트·Client 연결", _clients_section(home, user_home)),
+        ("최근 세션", _table(["날짜", "호스트", "Client", "세션 id", "preflight", "초안"], session_rows, "기간 안에 세션이 없습니다.")),
+        ("많이 쓴 서비스", _table(["서비스", "preflight", "신선도 분포", "주의"], service_rows, "기간 안에 preflight 기록이 없습니다.")),
+        ("신선도 주의", _table(["노트", "last_verified", "경과"], stale, f"last_verified 가 {STALE_DAYS}일 넘은 노트가 없습니다.")),
+        ("최근 학습 근거", _table(["시각", "경로", "종류", "근거"], draft_rows, "학습 초안 기록이 없습니다.")),
+    ]
+    body = "".join(f"<section><h2>{_e(title)}</h2>{content}</section>" for title, content in sections)
+    return (
+        '<!doctype html><html lang="ko"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Portwright 현황</title>'
+        f"<style>{CSS}</style></head><body><main><h1>Portwright 현황</h1>"
+        f'<p class="mut">생성 {_e(generated)} · 최근 {_e(days)}일 · {_e(home)}</p>{body}</main></body></html>\n'
+    )
+
+
+def write_status(home: Path, out: Path | None, *, days: int = 30, user_home: Path | None = None) -> Path:
+    home = Path(home).resolve()
+    target = Path(out).expanduser().resolve() if out else home / "_local" / "status.html"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(render_status(home, days=days, user_home=user_home), encoding="utf-8")
+    return target
+
+
+def open_page(path: Path) -> None:
+    """Best effort: open the page in the default browser."""
+    command = "open" if sys.platform == "darwin" else "xdg-open"
+    try:
+        subprocess.run([command, str(path)], check=False, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass

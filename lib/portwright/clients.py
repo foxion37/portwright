@@ -12,9 +12,23 @@ from pathlib import Path
 
 from .contracts import PACKAGE_ROOT, resource_path
 
+try:
+    import tomllib
+except ImportError:  # Python < 3.11: only the marker scan guards config.toml
+    tomllib = None
+
 
 START = "<!-- portwright:start"
 END = "<!-- portwright:end -->"
+MCP_START = "# portwright:mcp:start"
+MCP_END = "# portwright:mcp:end"
+MCP_SERVERS = ("portwright", "portwright-skills")
+
+_TOML_PART = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)"""
+_TOML_KEY = rf"{_TOML_PART}(?:\s*\.\s*{_TOML_PART})*"
+_TOML_TABLE = re.compile(rf"^\[\[?\s*({_TOML_KEY})\s*\]\]?\s*(?:#.*)?$")
+_TOML_ASSIGN = re.compile(rf"^({_TOML_KEY})\s*=")
+_TOML_PART_RE = re.compile(_TOML_PART)
 
 
 @dataclass(frozen=True)
@@ -25,21 +39,46 @@ class ClientHealth:
 
 
 @dataclass(frozen=True)
+class McpSpec:
+    target: str
+    format: str  # "json" or "toml"
+    typed: bool = False  # JSON entries carry "type": "stdio"
+
+
+@dataclass(frozen=True)
+class _TomlScan:
+    lines: list[str]
+    start: int | None
+    end: int | None
+    outside: tuple[str, ...]
+
+    @property
+    def region(self) -> list[str]:
+        if self.start is None or self.end is None:
+            return []
+        return [line.rstrip("\r\n") for line in self.lines[self.start:self.end + 1]]
+
+
+@dataclass(frozen=True)
 class ClientSpec:
     client_id: str
     mode: str
     target: str | None = None
     skills: bool = False
     preamble: str | None = None
+    mcp: McpSpec | None = None
 
 
 CLIENTS = {
-    "claude-code": ClientSpec("claude-code", "hook", ".claude/settings.json", skills=True),
-    "codex": ClientSpec("codex", "managed", ".codex/AGENTS.md", skills=True),
+    "claude-code": ClientSpec("claude-code", "hook", ".claude/settings.json", skills=True,
+                              mcp=McpSpec(".claude.json", "json", typed=True)),
+    "codex": ClientSpec("codex", "managed", ".codex/AGENTS.md", skills=True,
+                        mcp=McpSpec(".codex/config.toml", "toml")),
     "cursor": ClientSpec("cursor", "manual"),
     "gemini-cli": ClientSpec("gemini-cli", "managed", ".gemini/GEMINI.md"),
     "hermes": ClientSpec("hermes", "managed", ".hermes/SOUL.md"),
-    "oh-my-pi": ClientSpec("oh-my-pi", "managed", ".omp/agent/AGENTS.md"),
+    "oh-my-pi": ClientSpec("oh-my-pi", "managed", ".omp/agent/AGENTS.md",
+                           mcp=McpSpec(".omp/agent/mcp.json", "json")),
     "opencode": ClientSpec("opencode", "managed", ".config/opencode/AGENTS.md"),
     "vscode": ClientSpec(
         "vscode",
@@ -66,10 +105,16 @@ class ClientManager:
             target.read_text(encoding="utf-8")
         if spec.skills:
             self._preflight_skill_links(client_id)
+        if spec.mcp:
+            self._plan_mcp(spec.mcp, remove=False)
         if spec.mode == "managed":
             self._install_managed_block(target, preamble=spec.preamble)
         elif spec.mode == "hook":
             self._install_claude_hook(target)
+        if spec.mcp:
+            plan = self._plan_mcp(spec.mcp, remove=False)
+            if plan:
+                self._write_mcp(*plan)
         if spec.skills:
             self._install_skill_links(client_id)
         return self.inspect(client_id)
@@ -78,10 +123,16 @@ class ClientManager:
         spec = self._spec(client_id)
         if spec.mode == "manual":
             return ClientHealth(client_id, "action-required", "Cursor User Rules에서 portwright managed block을 지우세요.")
+        if spec.mcp:
+            self._plan_mcp(spec.mcp, remove=True)
         if spec.mode == "managed":
             self._remove_managed_block(self._target(spec))
         elif spec.mode == "hook":
             self._remove_claude_hook(self._target(spec))
+        if spec.mcp:
+            plan = self._plan_mcp(spec.mcp, remove=True)
+            if plan:
+                self._write_mcp(*plan)
         if spec.skills:
             self._remove_skill_links(client_id)
         return self.inspect(client_id)
@@ -108,6 +159,10 @@ class ClientManager:
             present = self._claude_hook_present(target)
             checks.append(present)
             details.append(f"SessionStart-hook={'ok' if present else 'missing'}")
+        if spec.mcp:
+            mcp_state = self._mcp_state(spec.mcp)
+            checks.append(mcp_state == "ok")
+            details.append(f"mcp={mcp_state}")
         if checks and all(checks):
             state = "ok"
         elif any(checks):
@@ -135,7 +190,10 @@ class ClientManager:
         return skill_root
 
     def _target(self, spec: ClientSpec) -> Path:
-        target = self.user_home / str(spec.target)
+        return self._safe_path(str(spec.target))
+
+    def _safe_path(self, relative: str) -> Path:
+        target = self.user_home / relative
         resolved_parent = target.parent.resolve()
         if not resolved_parent.is_relative_to(self.user_home):
             raise RuntimeError(f"refusing Client path outside user home: {target}")
@@ -283,12 +341,265 @@ class ClientManager:
                     return True
         return False
 
+    def _mcp_entries(self, mcp: McpSpec) -> dict[str, dict[str, object]]:
+        command = str(PACKAGE_ROOT / "bin" / "portwright")
+        home = str(self.root)
+        launches = {
+            "portwright": ["mcp", "--home", home],
+            "portwright-skills": ["skills", "serve", "--home", home],
+        }
+        entries: dict[str, dict[str, object]] = {}
+        for name in MCP_SERVERS:
+            entry: dict[str, object] = {"type": "stdio"} if mcp.typed else {}
+            entry["command"] = command
+            entry["args"] = launches[name]
+            entries[name] = entry
+        return entries
+
+    def _mcp_state(self, mcp: McpSpec) -> str:
+        """`ok`, `missing`, or `stale` (differing, hand-made outside the managed region, or unreadable)."""
+        try:
+            path = self._safe_path(mcp.target)
+            entries = self._mcp_entries(mcp)
+            if mcp.format == "json":
+                servers = self._json_servers(path, self._read_json_object(path))
+                current = {name: self._json_entry_current(servers.get(name), entry) for name, entry in entries.items()}
+                if all(current.values()):
+                    return "ok"
+                if any(name in servers and not ok for name, ok in current.items()):
+                    return "stale"
+                return "missing"
+            scan = self._scan_toml(path, self._read_raw(path) if path.is_file() else "")
+            if scan.outside:
+                return "stale"
+            if scan.start is None:
+                return "missing"
+            return "ok" if scan.region == self._toml_region(entries) else "stale"
+        except (ValueError, RuntimeError):
+            return "stale"
+
+    def _plan_mcp(self, mcp: McpSpec, *, remove: bool) -> tuple[Path, str] | None:
+        """Validate the MCP target and return (path, new text), or None when nothing needs to change."""
+        path = self._safe_path(mcp.target)
+        entries = self._mcp_entries(mcp)
+        if mcp.format == "json":
+            updated = self._plan_mcp_json(path, entries, remove=remove)
+        else:
+            text = self._read_raw(path) if path.is_file() else ""
+            updated = self._plan_mcp_toml(path, text, entries, remove=remove)
+        return (path, updated) if updated is not None else None
+
+    def _write_mcp(self, path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._backup(path)
+        if text == "":
+            self._assert_safe_client_path(path)
+            path.unlink()
+            return
+        self._atomic_write(path, text)
+
+    def _plan_mcp_json(self, path: Path, entries: dict[str, dict[str, object]], *, remove: bool) -> str | None:
+        data = self._read_json_object(path)
+        servers = self._json_servers(path, data)
+        if remove:
+            names = [name for name in MCP_SERVERS if name in servers]
+            if not names:
+                return None
+            for name in names:
+                del servers[name]
+            if not servers:
+                data.pop("mcpServers", None)
+            if not data:
+                return ""
+        else:
+            stale = {name: entry for name, entry in entries.items()
+                     if not self._json_entry_current(servers.get(name), entry)}
+            if not stale:
+                return None
+            servers.update(stale)
+            data["mcpServers"] = servers
+        eol = self._eol(self._read_raw(path)) if path.exists() else "\n"
+        text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+        text = re.sub("[\ud800-\udfff]", lambda m: "\\u%04x" % ord(m.group()), text)
+        text.encode("utf-8")
+        return text.replace("\n", eol) if eol != "\n" else text
+
     @staticmethod
-    def _read_json_object(path: Path) -> dict[str, object]:
-        if not path.exists() or not path.read_text(encoding="utf-8").strip():
+    def _json_servers(path: Path, data: dict[str, object]) -> dict[str, object]:
+        servers = data.get("mcpServers")
+        if servers is None:
+            return {}
+        if not isinstance(servers, dict):
+            raise ValueError(f"expected 'mcpServers' to be a JSON object in {path}")
+        return servers
+
+    @staticmethod
+    def _json_entry_current(existing: object, desired: dict[str, object]) -> bool:
+        return (isinstance(existing, dict)
+                and existing.get("command") == desired["command"]
+                and existing.get("args") == desired["args"]
+                and existing.get("type", "stdio") == "stdio")
+
+    def _plan_mcp_toml(self, path: Path, text: str, entries: dict[str, dict[str, object]], *, remove: bool) -> str | None:
+        scan = self._scan_toml(path, text)
+        lines = scan.lines
+        if remove:
+            if scan.start is None:
+                return None
+            before, after = lines[:scan.start], lines[scan.end + 1:]
+            if before and not before[-1].strip() and (not after or not after[0].strip()):
+                before = before[:-1]
+            result = "".join(before + after)
+            return result if result.strip() else ""
+        if scan.outside:
+            raise ValueError(
+                f"refusing to modify {path}: {', '.join(scan.outside)} defined outside the "
+                f"{MCP_START} / {MCP_END} region; delete it (portwright manages these two servers) and rerun"
+            )
+        region = self._toml_region(entries)
+        if scan.start is not None and scan.region == region:
+            return None
+        eol = self._eol(text)
+        block = "".join(f"{line}{eol}" for line in region)
+        if scan.start is not None:
+            updated = "".join(lines[:scan.start]) + block + "".join(lines[scan.end + 1:])
+        else:
+            base = text.rstrip()
+            updated = f"{base}{eol}{eol}{block}" if base else block
+        self._check_toml_result(path, updated, entries)
+        return updated
+
+    @staticmethod
+    def _toml_region(entries: dict[str, dict[str, object]]) -> list[str]:
+        def string(value: object) -> str:
+            return json.dumps(value, ensure_ascii=False)
+
+        region = [MCP_START]
+        for index, (name, entry) in enumerate(entries.items()):
+            if index:
+                region.append("")
+            region.append(f"[mcp_servers.{name}]")
+            region.append(f"command = {string(entry['command'])}")
+            region.append(f"args = [{', '.join(string(arg) for arg in entry['args'])}]")  # type: ignore[union-attr]
+        region.append(MCP_END)
+        return region
+
+    @staticmethod
+    def _check_toml_result(path: Path, updated: str, entries: dict[str, dict[str, object]]) -> None:
+        if tomllib is None:
+            return
+        try:
+            data = tomllib.loads(updated)
+        except tomllib.TOMLDecodeError as error:
+            raise ValueError(f"refusing to modify {path}: the result would not be valid TOML ({error})") from error
+        servers = data.get("mcp_servers")
+        servers = servers if isinstance(servers, dict) else {}
+        for name, entry in entries.items():
+            if servers.get(name) != {"command": entry["command"], "args": entry["args"]}:
+                raise ValueError(f"refusing to modify {path}: [mcp_servers.{name}] would not parse as portwright's entry")
+
+    def _scan_toml(self, path: Path, text: str) -> _TomlScan:
+        """Locate the managed region and any portwright server tables outside it, without a TOML parser."""
+        if tomllib is not None:
+            try:
+                tomllib.loads(text)
+            except tomllib.TOMLDecodeError as error:
+                raise ValueError(f"invalid TOML; refusing to modify {path}: {error}") from error
+        lines = text.splitlines(keepends=True)
+        unbalanced = ValueError(f"unbalanced {MCP_START} / {MCP_END} markers; refusing to modify {path}")
+        start: int | None = None
+        end: int | None = None
+        outside: list[str] = []
+        table: list[str] = []
+        fence = ""
+
+        def owned(parts: list[str]) -> bool:
+            return len(parts) >= 2 and parts[0] == "mcp_servers" and parts[1] in MCP_SERVERS
+
+        def key_parts(key: str) -> list[str]:
+            return [part[1:-1] if part[0] in "\"'" else part for part in _TOML_PART_RE.findall(key)]
+
+        for index, raw in enumerate(lines):
+            line = raw.strip()
+            if fence:
+                fence = self._fence_after(line, fence)
+                continue
+            if line == MCP_START:
+                if start is not None:
+                    raise unbalanced
+                start = index
+                continue
+            if line == MCP_END:
+                if start is None or end is not None:
+                    raise unbalanced
+                end = index
+                continue
+            if (start is not None and end is None) or not line or line.startswith("#"):
+                continue
+            header = _TOML_TABLE.match(line)
+            assign = None if header else _TOML_ASSIGN.match(line)
+            if header:
+                table = key_parts(header.group(1))
+                if owned(table):
+                    outside.append(f"[{'.'.join(table)}]")
+            elif assign:
+                full = table + key_parts(assign.group(1))
+                if owned(full):
+                    outside.append(".".join(full))
+                elif full == ["mcp_servers"]:
+                    outside.append("inline mcp_servers table")
+            fence = self._fence_after(line, fence)
+        if (start is None) != (end is None):
+            raise unbalanced
+        return _TomlScan(lines, start, end, tuple(outside))
+
+    @staticmethod
+    def _read_raw(path: Path) -> str:
+        """Read a text file without newline translation, so CRLF survives a round trip."""
+        with open(path, encoding="utf-8", newline="") as handle:
+            return handle.read()
+
+    @staticmethod
+    def _eol(text: str) -> str:
+        return "\r\n" if text.count("\r\n") * 2 > text.count("\n") else "\n"
+
+    @staticmethod
+    def _fence_after(line: str, fence: str) -> str:
+        """Return the multi-line string delimiter still open after `line` ('' when none)."""
+        i = 0
+        if fence:
+            close = line.find(fence)
+            if close < 0:
+                return fence
+            i = close + 3
+        size = len(line)
+        while i < size:
+            char = line[i]
+            if char == "#":
+                break
+            if line.startswith('"""', i) or line.startswith("'''", i):
+                delimiter = line[i:i + 3]
+                close = line.find(delimiter, i + 3)
+                if close < 0:
+                    return delimiter
+                i = close + 3
+            elif char == '"':
+                i += 1
+                while i < size and line[i] != '"':
+                    i += 2 if line[i] == "\\" else 1
+                i += 1
+            elif char == "'":
+                close = line.find("'", i + 1)
+                i = size if close < 0 else close + 1
+            else:
+                i += 1
+        return ""
+
+    def _read_json_object(self, path: Path) -> dict[str, object]:
+        if not path.exists() or not self._read_raw(path).strip():
             return {}
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(self._read_raw(path))
         except json.JSONDecodeError as error:
             raise ValueError(f"invalid JSON; refusing to modify {path}: {error}") from error
         if not isinstance(data, dict):
@@ -314,7 +625,7 @@ class ClientManager:
         self._assert_safe_client_path(path)
         descriptor, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
         try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
                 handle.write(text)
             self._assert_safe_client_path(path)
             os.replace(temp_name, path)
