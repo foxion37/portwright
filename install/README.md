@@ -214,14 +214,14 @@ The host is `PORTWRIGHT_HOST` if set, else the entry whose `hostnames` holds
 the short hostname, else the short hostname itself. Then:
 
 ```sh
-"$PW/bin/portwright" client sync          # install what this host declares but lacks
+"$PW/bin/portwright" sync                 # install what this host declares but lacks
 "$PW/bin/portwright" client doctor        # adds [DRIFT] rows: declared-but-missing, installed-but-undeclared
 ```
 
 With a `portwright.json`, `client doctor` prints `[DRIFT]` rows after the usual
 per-adapter rows and exits 1 on any drift. The Claude Code SessionStart hook
 runs `client doctor --quiet`, which prints one line only when something
-drifted, so after the first `client sync` you do not run the doctor by hand.
+drifted, so after the first `portwright sync` you do not run the doctor by hand.
 The same hook runs `sessions commit --push --quiet` in the background: it
 commits only `_sessions/`, and pushes only when every unpushed commit is a
 session commit. It skips a content home that is the code checkout, a detached

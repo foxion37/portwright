@@ -169,12 +169,12 @@ managed-blocks=1` 같은 줄이 나옵니다. `[PARTIAL]`, `[NOT-INSTALLED]`는 
 항목, 그것도 없으면 짧은 호스트 이름 자체입니다. 그다음:
 
 ```sh
-"$PW/bin/portwright" client sync          # 이 호스트 선언에서 빠진 연결 설치
+"$PW/bin/portwright" sync                 # 이 호스트 선언에서 빠진 연결 설치
 "$PW/bin/portwright" client doctor        # [DRIFT] 줄 추가: 선언했는데 없음, 깔렸는데 선언 없음
 ```
 
 `portwright.json`이 있으면 Claude Code의 SessionStart 훅이 `client doctor --quiet`를
-돌립니다. 어긋난 게 있을 때만 한 줄을 출력하므로, 처음 `client sync`를 한 뒤로는 doctor를
+돌립니다. 어긋난 게 있을 때만 한 줄을 출력하므로, 처음 `portwright sync`를 한 뒤로는 doctor를
 직접 칠 일이 없습니다. 같은 훅이 백그라운드로 `sessions commit --push --quiet`도
 실행합니다. `_sessions/`만 커밋하고, 아직 push하지 않은 커밋이 모두 세션 커밋일 때만
 push합니다. 콘텐츠 홈이 코드 클론이거나, HEAD가 브랜치에 붙어 있지 않거나, rebase·merge·bisect

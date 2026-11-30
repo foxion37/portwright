@@ -113,7 +113,7 @@ def _parser() -> argparse.ArgumentParser:
         action.add_argument("client", choices=tuple(CLIENTS))
         action.add_argument("--home")
         action.add_argument("--user-home")
-    sync = client_sub.add_parser("sync", help="Install the Clients portwright.json declares for this host and are not yet wired (MCP servers included)")
+    sync = sub.add_parser("sync", help="Install the Clients portwright.json declares for this host and are not yet wired (MCP servers included)")
     sync.add_argument("--home")
     sync.add_argument("--user-home")
     sync.add_argument("--dry-run", action="store_true", help="Report what would be installed without changing anything")
@@ -380,11 +380,14 @@ def _drift(manager: ClientManager, root: Path, only: str | None) -> tuple[str, l
     return host, rows
 
 
-def _client_sync(args: argparse.Namespace, root: Path, manager: ClientManager) -> int:
+def _sync(args: argparse.Namespace) -> int:
+    root = _root(args.home)
+    user_home = Path(args.user_home).expanduser().resolve() if args.user_home else Path.home()
+    manager = ClientManager(root, user_home)
     config, host, declared = _declared_clients(root)
     if config is None:
         print(f"portwright: {root / CONFIG_FILE} not found; create it from install/portwright.example.json "
-              "(per-host Client list) and run `portwright client sync` again", file=sys.stderr)
+              "(per-host Client list) and run `portwright sync` again", file=sys.stderr)
         return 1
     if declared is None:
         print(f"portwright: host {host!r} is not declared in {CONFIG_FILE}; add it under \"hosts\" "
@@ -425,7 +428,7 @@ def _quiet_doctor(manager: ClientManager, root: Path, only: str | None) -> int:
     host, rows = found
     words = {"missing": "누락", "undeclared": "미선언", "host": "호스트 선언 없음"}
     parts = [f"{name} {words[kind]}" if kind != "host" else f"{host} {words[kind]}" for name, kind in rows]
-    print(f"[portwright] 연결 어긋남: {', '.join(parts)} (portwright client sync)")
+    print(f"[portwright] 연결 어긋남: {', '.join(parts)} (portwright sync)")
     return 0
 
 
@@ -433,8 +436,6 @@ def _client(args: argparse.Namespace) -> int:
     root = _root(args.home)
     user_home = Path(args.user_home).expanduser().resolve() if args.user_home else Path.home()
     manager = ClientManager(root, user_home)
-    if args.client_command == "sync":
-        return _client_sync(args, root, manager)
     if args.client_command == "doctor" and getattr(args, "quiet", False):
         return _quiet_doctor(manager, root, args.client)
     if args.client_command == "install":
@@ -460,7 +461,7 @@ def _client(args: argparse.Namespace) -> int:
                 if kind == "host":
                     print(f"[DRIFT] host {host}: not declared in {CONFIG_FILE} (add it, or set PORTWRIGHT_HOST / hostnames)")
                 elif kind == "missing":
-                    print(f"[DRIFT] {name}: declared for host {host} but not installed (portwright client sync)")
+                    print(f"[DRIFT] {name}: declared for host {host} but not installed (portwright sync)")
                 else:
                     print(f"[DRIFT] {name}: installed but not declared for host {host} (add it to {CONFIG_FILE} or remove it)")
     if args.client_command in {"doctor", "install"}:
@@ -521,6 +522,8 @@ def main(argv: list[str] | None = None) -> int:
             return _models(args)
         if args.command == "skills":
             return _skills(args)
+        if args.command == "sync":
+            return _sync(args)
         if args.command == "client":
             return _client(args)
         if args.command == "doctor":

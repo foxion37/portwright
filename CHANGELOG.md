@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-11-30
+
+### Changed
+- **Breaking:** `portwright client sync` is now top-level `portwright sync` (same flags and output). `client sync` is removed; hints, drift rows and the quiet doctor line now say `portwright sync`. `hub sync` is unchanged.
+
 ## [4.2.0] - 2026-11-30
 
 ### Added

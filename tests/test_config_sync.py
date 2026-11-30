@@ -1,4 +1,4 @@
-"""portwright.json host declaration, `client sync`, and the quiet drift doctor."""
+"""portwright.json host declaration, `sync`, and the quiet drift doctor."""
 from __future__ import annotations
 
 import contextlib
@@ -96,33 +96,38 @@ class SyncTest(Base):
         os.environ["PORTWRIGHT_HOST"] = "mini"
         self.args = ("--home", str(self.home), "--user-home", str(self.user))
 
+    def test_client_sync_is_removed(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            cli.main(["client", "sync"])
+        self.assertEqual(caught.exception.code, 2)
+
     def test_sync_installs_only_missing_declared_clients(self) -> None:
         self.write(CONFIG)
         code, _ = run("client", "install", "oh-my-pi", *self.args)
         self.assertEqual(code, 0)
-        code, text = run("client", "sync", "--json", *self.args)
+        code, text = run("sync", "--json", *self.args)
         self.assertEqual(code, 0, text)
         rows = {row["client"]: row["status"] for row in json.loads(text)["clients"]}
         self.assertEqual(rows, {"oh-my-pi": "already-ok", "claude-code": "installed"})
         self.assertTrue((self.user / ".claude" / "settings.json").is_file())
         self.assertFalse((self.user / ".codex").exists())
-        self.assertEqual(run("client", "sync", "--json", *self.args)[0], 0)
+        self.assertEqual(run("sync", "--json", *self.args)[0], 0)
 
     def test_sync_dry_run_changes_nothing(self) -> None:
         self.write(CONFIG)
-        code, text = run("client", "sync", "--dry-run", *self.args)
+        code, text = run("sync", "--dry-run", *self.args)
         self.assertEqual(code, 0, text)
         self.assertIn("[WOULD-INSTALL] claude-code", text)
         self.assertFalse((self.user / ".claude").exists())
         self.assertFalse((self.user / ".omp").exists())
 
     def test_sync_without_config_or_host_fails_with_hint(self) -> None:
-        code, text = run("client", "sync", *self.args)
+        code, text = run("sync", *self.args)
         self.assertEqual(code, 1)
         self.assertIn("install/portwright.example.json", text)
         self.write(CONFIG)
         os.environ["PORTWRIGHT_HOST"] = "stranger"
-        code, text = run("client", "sync", *self.args)
+        code, text = run("sync", *self.args)
         self.assertEqual(code, 1)
         self.assertIn("'stranger'", text)
         self.assertIn("PORTWRIGHT_HOST", text)
@@ -135,14 +140,14 @@ class SyncTest(Base):
         code, text = run("client", "doctor", "--quiet", *self.args)
         self.assertEqual(code, 0)
         self.assertEqual(
-            text, "[portwright] 연결 어긋남: claude-code 누락, oh-my-pi 누락 (portwright client sync)\n"
+            text, "[portwright] 연결 어긋남: claude-code 누락, oh-my-pi 누락 (portwright sync)\n"
         )
-        self.assertEqual(run("client", "sync", *self.args)[0], 0)
+        self.assertEqual(run("sync", *self.args)[0], 0)
         self.assertEqual(run("client", "doctor", "--quiet", *self.args), (0, ""))
         run("client", "install", "codex", *self.args)
         code, text = run("client", "doctor", "--quiet", *self.args)
         self.assertEqual(code, 0)
-        self.assertEqual(text, "[portwright] 연결 어긋남: codex 미선언 (portwright client sync)\n")
+        self.assertEqual(text, "[portwright] 연결 어긋남: codex 미선언 (portwright sync)\n")
         self.assertEqual(run("client", "doctor", *self.args)[0], 1)
 
     def test_doctor_without_config_keeps_output_and_adds_hint(self) -> None:

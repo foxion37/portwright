@@ -290,7 +290,7 @@ class CodexConflictTest(McpBase):
         os.environ["PORTWRIGHT_HOST"] = "mini"
         conflict = '[mcp_servers.portwright]\ncommand = "mine"\n'
         self.write_text(self.codex, conflict)
-        code, text = self.run_cli("client", "sync", "--json", *self.args)
+        code, text = self.run_cli("sync", "--json", *self.args)
         self.assertEqual(code, 1, text)
         rows = {row["client"]: row for row in json.loads(text)["clients"]}
         self.assertEqual(rows["codex"]["status"], "failed")
@@ -464,7 +464,7 @@ class SyncTest(McpBase):
         os.environ["PORTWRIGHT_HOST"] = "mini"
 
     def sync(self, *extra: str) -> tuple[int, dict[str, str]]:
-        code, text = self.run_cli("client", "sync", "--json", *extra, *self.args)
+        code, text = self.run_cli("sync", "--json", *extra, *self.args)
         return code, {row["client"]: row["status"] for row in json.loads(text)["clients"]}
 
     def test_sync_registers_servers_and_is_then_a_no_op(self) -> None:
@@ -481,7 +481,7 @@ class SyncTest(McpBase):
     def test_sync_repairs_a_client_that_only_lacks_mcp(self) -> None:
         self.install_all()
         self.write_json(self.omp, {"mcpServers": {}})
-        code, text = self.run_cli("client", "sync", "--dry-run", *self.args)
+        code, text = self.run_cli("sync", "--dry-run", *self.args)
         self.assertEqual(code, 0, text)
         self.assertIn("[WOULD-INSTALL] oh-my-pi:", text)
         self.assertIn("mcp=missing", text)

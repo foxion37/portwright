@@ -335,7 +335,7 @@ cd "$HOME/demo-project" && "$PW/bin/portwright" preflight acme-demo
 | **노트 MCP** (`portwright`) | `"$PW/bin/portwright" mcp --home "$PORTWRIGHT_HOME"` | `preflight`, `get_note`, `status` | 노트를 수정하지 않음. CLI와 같이 `preflight`는 `_local/` 아래(gitignore)에 로컬 사용 기록을 추가하며 `review`가 읽습니다. 지워도 문제없습니다 |
 | **스킬 MCP** (`portwright-skills`) | `"$PW/bin/portwright" skills serve --home "$PORTWRIGHT_HOME"` | `search_skills`, `load_skill`, `read_skill_file`, `create_skill`, `update_skill` | `create_skill`, `update_skill`은 로컬 스킬 폴더에 씁니다 |
 
-둘 다 네트워크 리스너가 없는 로컬 stdio 서버입니다. [설치 안내](install/README.md)의 공통 명령·인수와 사용하는 Client의 공식 MCP 문서를 보고 등록합니다. Claude Code, Oh My Pi, Codex는 `client install`/`client sync`가 두 서버를 직접 등록하고(`~/.claude.json`, `~/.omp/agent/mcp.json`, `~/.codex/config.toml`의 관리 영역) `client doctor`가 `mcp=ok|missing|stale`을 보여 줍니다. Client 없이 노트 MCP가 응답하는지 보려면 다음을 실행합니다.
+둘 다 네트워크 리스너가 없는 로컬 stdio 서버입니다. [설치 안내](install/README.md)의 공통 명령·인수와 사용하는 Client의 공식 MCP 문서를 보고 등록합니다. Claude Code, Oh My Pi, Codex는 `client install`/`portwright sync`가 두 서버를 직접 등록하고(`~/.claude.json`, `~/.omp/agent/mcp.json`, `~/.codex/config.toml`의 관리 영역) `client doctor`가 `mcp=ok|missing|stale`을 보여 줍니다. Client 없이 노트 MCP가 응답하는지 보려면 다음을 실행합니다.
 
 ```sh
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}' | "$PW/bin/portwright" mcp --home "$PORTWRIGHT_HOME"
