@@ -1,8 +1,8 @@
 ---
 id: xcode
 display_name: "Xcode and Apple Simulator"
-version_tag: "Xcode 26.6 (17F113), iOS Simulator 26.5"
-last_verified: "2026-07-14"
+version_tag: "Xcode 27.2 (27B52), iOS Simulator 26.5"
+last_verified: "2026-11-30"
 endpoint:
   type: cli
   server: "Xcode.app, xcodebuild, xcrun simctl"

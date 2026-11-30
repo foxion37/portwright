@@ -182,7 +182,7 @@ push합니다. 콘텐츠 홈이 코드 클론이거나, HEAD가 브랜치에 붙
 
 ### Oh My Pi 상태 표시줄과 `/portwright`
 
-Oh My Pi Client를 sync하면 `install/omp-plugin/extensions/portwright.ts`를 `~/.omp/agent/extensions/portwright.ts`로 복사합니다. `omp`를 다시 시작해야 확장이 로드됩니다(시작할 때만 읽습니다). 그러면 상태 표시줄에 한 칸 — `portwright 100n·0st·ok`, 노트 수와 오래된 노트·Client 어긋남을 표시 — 이 생기고, `/portwright`(`status`, `open`, `sync`, `doctor`를 덧붙일 수 있음)를 입력하면 요약이 대화에 출력됩니다. 이 출력은 모델 컨텍스트를 쓰지 않습니다. 손으로 고친 파일은 덮어쓰지 않습니다: 복사본에 `// @portwright-managed` 표시가 없으면 sync가 거부로 멈춥니다. `portwright status --json`은 같은 데이터를 한 줄 JSON으로, `--text`는 짧은 한국어 요약으로 출력하며 둘 다 HTML을 만들지 않습니다. `--home` 없는 명령은 `PORTWRIGHT_HOME`이 없을 때 `~/.config/portwright/content-home` 파일에서 콘텐츠 홈 경로를 읽습니다. 확장이 `omp` 세션에서 홈을 찾는 방법이 이 파일입니다.
+Oh My Pi Client를 sync하면 `install/omp-plugin/extensions/portwright.ts`를 `~/.omp/agent/extensions/portwright.ts`로 복사합니다. `omp`를 다시 시작해야 확장이 로드됩니다(시작할 때만 읽습니다). 그러면 `🧭 portwright: 노트 134 · 확인 필요 4` 같은 상태가 보입니다. 앞의 숫자는 노트 수(절차·교훈·비공개 노트)이고, 손볼 것이 없으면 `정상`, `last_verified`가 90일 넘은 노트가 있으면 `확인 필요 N`, 선언한 Client가 연결돼 있지 않으면 `⚠ 연결 어긋남`이 붙습니다. `/portwright`(`status`, `open`, `sync`, `doctor`를 덧붙일 수 있음)를 입력하면 요약이 대화에 출력되며, 이 출력은 모델 컨텍스트를 쓰지 않습니다. Oh My Pi는 확장 상태를 바닥에 한 줄씩 따로 그립니다. ponytail 같은 다른 확장 상태와 한 줄에 붙여 보려면 `~/.omp/agent/config.yml`의 `statusLine.leftSegments`나 `rightSegments`에 `status`를 넣습니다. 그러면 확장 상태들이 키 이름 순서로 한 줄에 이어집니다. 손으로 고친 파일은 덮어쓰지 않습니다: 복사본에 `// @portwright-managed` 표시가 없으면 sync가 거부로 멈춥니다. `portwright status --json`은 같은 데이터를 한 줄 JSON으로, `--text`는 짧은 한국어 요약으로 출력하며 둘 다 HTML을 만들지 않습니다. `--home` 없는 명령은 `PORTWRIGHT_HOME`이 없을 때 `~/.config/portwright/content-home` 파일에서 콘텐츠 홈 경로를 읽습니다. 확장이 `omp` 세션에서 홈을 찾는 방법이 이 파일입니다.
 
 ### 설치/제거 동작
 

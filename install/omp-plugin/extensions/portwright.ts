@@ -34,7 +34,8 @@ export default function (pi) {
       try { ctx.ui.setStatus('portwright', undefined) } catch {}
       return
     }
-    const n = data.counts.procedures + data.counts.lessons
+    const c = data.counts
+    const notes = (c.procedures || 0) + (c.lessons || 0) + (c.private || 0)
     const stale = data.stale_count || 0
     const drift = (data.drift && data.drift.count) || 0
     if (drift > 0 && !driftWarned) {
@@ -43,8 +44,21 @@ export default function (pi) {
     } else if (drift === 0) {
       driftWarned = false
     }
-    let text = `portwright ${n}n·${stale}st${drift ? '·drift' : ''}${!drift && !stale ? '·ok' : ''}`
-    try { ctx.ui.setStatus('portwright', text) } catch {}
+    try { ctx.ui.setStatus('portwright', statusText(ctx, notes, stale, drift)) } catch {}
+  }
+
+  // "🧭 portwright: 노트 134 · 확인 필요 4" — same shape as ponytail's "🐴 ponytail: ⚡ FULL".
+  function statusText(ctx, notes, stale, drift) {
+    let fg = (_color, text) => text
+    try {
+      const theme = ctx.ui.theme
+      if (theme && typeof theme.fg === 'function') fg = (color, text) => theme.fg(color, text)
+    } catch {}
+    const parts = [fg('text', `노트 ${notes}`)]
+    if (drift) parts.push(fg('warning', '⚠ 연결 어긋남'))
+    if (stale) parts.push(fg('warning', `확인 필요 ${stale}`))
+    if (!drift && !stale) parts.push(fg('success', '정상'))
+    return '🧭 ' + fg('muted', 'portwright: ') + parts.join(fg('muted', ' · '))
   }
 
   function show(ctx, r, fallback) {

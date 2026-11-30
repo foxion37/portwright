@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.1] - 2026-11-30
+
+### Changed
+- The Oh My Pi status reads `🧭 portwright: 노트 134 · 확인 필요 4` instead of `portwright 57n·4st`: the note count now includes private notes (the stale count already did), and the flags are spelled out (`정상`, `확인 필요 N`, `⚠ 연결 어긋남`) in theme colours. The install guide explains how to keep it on one line with other extension statuses (`status` in `statusLine` segments).
+
 ## [4.4.0] - 2026-11-30
 
 ### Added

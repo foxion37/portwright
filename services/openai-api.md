@@ -1,8 +1,8 @@
 ---
 id: openai-api
 display_name: "OpenAI API"
-version_tag: "OpenAI API docs / Responses API (2026-08-12)"
-last_verified: "2026-08-12"
+version_tag: "OpenAI API docs / Responses API (2026-11-30)"
+last_verified: "2026-11-30"
 endpoint:
   type: api
   server: "https://api.openai.com/v1"
@@ -33,14 +33,14 @@ OpenAI API는 공식 SDK와 REST API로 모델과 도구를 호출한다. 프로
 - 오래된 모델 이름이나 파라미터를 확인 없이 고정하지 않는다.
 
 ## 검증 범위
-- 2026-08-12 공식 문서에서 API 키 인증, 환경변수 사용, Responses API quickstart, 모델 조회, 데이터 제어 문서를 확인했다.
+- 2026-11-30 공식 문서에서 API 키 인증(Bearer), 환경변수 사용, Responses API quickstart(현재 기본 인터페이스), 모델 조회(`/v1/models`), 데이터 제어 문서를 확인했다.
 - 실제 OpenAI API 키 생성과 유료 API 호출은 하지 않았다.
 
 ## 출처
-- https://platform.openai.com/docs/quickstart/make-your-first-api-request
-- https://platform.openai.com/docs/api-reference/authentication
-- https://platform.openai.com/docs/api-reference/models
-- https://platform.openai.com/docs/models/default-usage-policies-by-endpoint
+- https://developers.openai.com/api/docs/quickstart
+- https://developers.openai.com/api/reference/overview
+- https://developers.openai.com/api/docs/models
+- https://developers.openai.com/api/docs/guides/your-data
 
 ## 관련 실패 기록
 - 없음

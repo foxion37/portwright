@@ -1,8 +1,8 @@
 ---
 id: github
 display_name: "GitHub"
-version_tag: "GitHub CLI 2.97.0"
-last_verified: "2026-08-31"
+version_tag: "GitHub CLI 2.106.0"
+last_verified: "2026-11-30"
 endpoint:
   type: cli
   server: "gh"
