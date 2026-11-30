@@ -44,6 +44,7 @@ class McpBase(unittest.TestCase):
         self.claude = self.user / ".claude.json"
         self.omp = self.user / ".omp" / "agent" / "mcp.json"
         self.codex = self.user / ".codex" / "config.toml"
+        self.omp_ext = self.user / ".omp" / "agent" / "extensions" / "portwright.ts"
 
     def run_cli(self, *argv: str) -> tuple[int, str]:
         out = io.StringIO()
@@ -535,6 +536,103 @@ class EdgeCaseTest(McpBase):
         self.assertNotIn(b"\n", installed.replace(b"\r\n", b""))
         self.assertEqual(self.client("remove", "codex")[0], 0)
         self.assertEqual(self.codex.read_bytes(), original)
+
+
+class OmpExtensionTest(McpBase):
+    @staticmethod
+    def shipped() -> bytes:
+        raw = (PACKAGE_ROOT / "install" / "omp-plugin" / "extensions" / "portwright.ts").read_bytes()
+        return raw.replace(b"__PORTWRIGHT_BIN__", (PACKAGE_ROOT / "bin" / "portwright").as_posix().encode("utf-8"))
+
+    def test_install_writes_the_managed_extension(self) -> None:
+        code, text = self.client("install", "oh-my-pi")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.omp_ext.read_bytes(), self.shipped())
+        self.assertIn("omp-extension=ok", self.client("doctor", "oh-my-pi")[1])
+
+    def test_extension_install_is_idempotent(self) -> None:
+        self.assertEqual(self.client("install", "oh-my-pi")[0], 0)
+        before = (self.omp_ext.read_bytes(), self.omp_ext.stat().st_mtime_ns, self.omp_ext.stat().st_ino)
+        self.assertEqual(self.client("install", "oh-my-pi")[0], 0)
+        self.assertEqual((self.omp_ext.read_bytes(), self.omp_ext.stat().st_mtime_ns, self.omp_ext.stat().st_ino), before)
+        self.assertEqual(self.backups(self.omp_ext), [])
+
+    def test_user_modified_extension_is_refused_and_unwires_the_client(self) -> None:
+        self.write_text(self.omp_ext, "// my own extension\n")
+        code, text = self.client("install", "oh-my-pi")
+        self.assertEqual(code, 2, text)
+        self.assertIn("refusing to overwrite user-modified .omp/agent/extensions/portwright.ts", text)
+        self.assertEqual(self.omp_ext.read_text(encoding="utf-8"), "// my own extension\n")
+        self.assertFalse(self.omp.exists())
+        self.assertFalse((self.user / ".omp" / "agent" / "AGENTS.md").exists())
+        self.assertIn("omp-extension=unmanaged", self.client("doctor", "oh-my-pi")[1])
+
+    def test_stale_marked_extension_is_overwritten_with_backup(self) -> None:
+        self.write_text(self.omp_ext, "// @portwright-managed\n// older copy\n")
+        code, text = self.client("install", "oh-my-pi")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.omp_ext.read_bytes(), self.shipped())
+        self.assertEqual(len(self.backups(self.omp_ext)), 1)
+
+    def test_marker_within_first_three_lines_is_honoured(self) -> None:
+        self.write_text(self.omp_ext, "// header\n\n// @portwright-managed\n// older\n")
+        code, text = self.client("install", "oh-my-pi")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.omp_ext.read_bytes(), self.shipped())
+
+    def test_remove_deletes_the_managed_extension(self) -> None:
+        self.assertEqual(self.client("install", "oh-my-pi")[0], 0)
+        self.assertEqual(self.client("remove", "oh-my-pi")[0], 0)
+        self.assertFalse(self.omp_ext.exists())
+
+    def test_remove_deletes_a_stale_marked_extension(self) -> None:
+        self.write_text(self.omp_ext, "// @portwright-managed\n// older copy\n")
+        self.assertEqual(self.client("remove", "oh-my-pi")[0], 0)
+        self.assertFalse(self.omp_ext.exists())
+
+    def test_remove_leaves_a_user_modified_extension_alone(self) -> None:
+        self.write_text(self.omp_ext, "// my own extension\n")
+        self.assertEqual(self.client("remove", "oh-my-pi")[0], 0)
+        self.assertEqual(self.omp_ext.read_text(encoding="utf-8"), "// my own extension\n")
+
+    def test_inspect_reports_extension_health_states(self) -> None:
+        self.assertIn("omp-extension=missing", self.client("doctor", "oh-my-pi")[1])
+        self.assertEqual(self.client("install", "oh-my-pi")[0], 0)
+        self.assertIn("omp-extension=ok", self.client("doctor", "oh-my-pi")[1])
+        self.write_text(self.omp_ext, "// @portwright-managed\n// edited\n")
+        self.assertIn("omp-extension=stale", self.client("doctor", "oh-my-pi")[1])
+        self.write_text(self.omp_ext, "// no marker\n")
+        self.assertIn("omp-extension=unmanaged", self.client("doctor", "oh-my-pi")[1])
+
+    def test_remove_of_a_stale_marked_extension_keeps_a_backup(self) -> None:
+        self.write_text(self.omp_ext, "// @portwright-managed\n// user edits here\n")
+        self.assertEqual(self.client("remove", "oh-my-pi")[0], 0)
+        self.assertFalse(self.omp_ext.exists())
+        self.assertEqual(len(self.backups(self.omp_ext)), 1)
+
+    def test_remove_skips_a_symlinked_extension_without_error(self) -> None:
+        self.omp_ext.parent.mkdir(parents=True, exist_ok=True)
+        external = self.user / "elsewhere.ts"
+        external.write_text("// mine\n", encoding="utf-8")
+        self.omp_ext.symlink_to(external)
+        code, text = self.client("remove", "oh-my-pi")
+        self.assertEqual(code, 0, text)
+        self.assertTrue(self.omp_ext.is_symlink())
+        self.assertIn("omp-extension=unmanaged", self.client("doctor", "oh-my-pi")[1])
+
+    def test_non_utf8_extension_is_unmanaged_not_an_error(self) -> None:
+        self.omp_ext.parent.mkdir(parents=True, exist_ok=True)
+        self.omp_ext.write_bytes(b"\xff\xfe\x00binary")
+        self.assertIn("omp-extension=unmanaged", self.client("doctor", "oh-my-pi")[1])
+        code, text = self.client("remove", "oh-my-pi")
+        self.assertEqual(code, 0, text)
+        self.assertTrue(self.omp_ext.exists())
+
+    def test_installed_extension_embeds_the_runtime_cli_path(self) -> None:
+        self.assertEqual(self.client("install", "oh-my-pi")[0], 0)
+        content = self.omp_ext.read_text(encoding="utf-8")
+        self.assertIn(str(PACKAGE_ROOT / "bin" / "portwright"), content)
+        self.assertNotIn("__PORTWRIGHT_BIN__", content)
 
 
 if __name__ == "__main__":

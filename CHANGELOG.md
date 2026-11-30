@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-11-30
+
+### Added
+- **Oh My Pi integration:** syncing the Oh My Pi Client copies `install/omp-plugin/extensions/portwright.ts` to `~/.omp/agent/extensions/portwright.ts`. After an `omp` restart the status line shows one segment (`portwright 100n·0st·ok`) that counts notes and flags stale notes and Client drift, and `/portwright` (`status`, `open`, `sync`, `doctor`) prints a summary into the conversation without spending model context. A user-modified copy (no `// @portwright-managed` marker) is never overwritten: sync refuses like the existing skill-link refusal. `client doctor` reports `omp-extension=ok|missing|stale|unmanaged` for Oh My Pi.
+- `portwright status --json` prints the status data as one machine-readable line; `--text` prints a short Korean summary. Neither writes HTML.
+- Commands without `--home` now resolve the content home from a one-line path in `~/.config/portwright/content-home` when `PORTWRIGHT_HOME` is unset, before falling back to the package root. Only that file is read in that directory.
+
 ## [4.3.0] - 2026-11-30
 
 ### Changed

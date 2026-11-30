@@ -180,6 +180,10 @@ managed-blocks=1` 같은 줄이 나옵니다. `[PARTIAL]`, `[NOT-INSTALLED]`는 
 push합니다. 콘텐츠 홈이 코드 클론이거나, HEAD가 브랜치에 붙어 있지 않거나, rebase·merge·bisect
 도중이면 건너뜁니다. Claude Code, Oh My Pi, Codex는 sync가 `portwright`, `portwright-skills` MCP 서버도 등록합니다. 다른 Client는 여전히 손으로 등록합니다(아래 공통 명령 참고). `portwright status [--open]`은 노트·세션·호스트별 연결·최근 학습 근거를 정적 HTML 한 장(`_local/status.html`)으로 만듭니다.
 
+### Oh My Pi 상태 표시줄과 `/portwright`
+
+Oh My Pi Client를 sync하면 `install/omp-plugin/extensions/portwright.ts`를 `~/.omp/agent/extensions/portwright.ts`로 복사합니다. `omp`를 다시 시작해야 확장이 로드됩니다(시작할 때만 읽습니다). 그러면 상태 표시줄에 한 칸 — `portwright 100n·0st·ok`, 노트 수와 오래된 노트·Client 어긋남을 표시 — 이 생기고, `/portwright`(`status`, `open`, `sync`, `doctor`를 덧붙일 수 있음)를 입력하면 요약이 대화에 출력됩니다. 이 출력은 모델 컨텍스트를 쓰지 않습니다. 손으로 고친 파일은 덮어쓰지 않습니다: 복사본에 `// @portwright-managed` 표시가 없으면 sync가 거부로 멈춥니다. `portwright status --json`은 같은 데이터를 한 줄 JSON으로, `--text`는 짧은 한국어 요약으로 출력하며 둘 다 HTML을 만들지 않습니다. `--home` 없는 명령은 `PORTWRIGHT_HOME`이 없을 때 `~/.config/portwright/content-home` 파일에서 콘텐츠 홈 경로를 읽습니다. 확장이 `omp` 세션에서 홈을 찾는 방법이 이 파일입니다.
+
 ### 설치/제거 동작
 
 - **멱등**: 재설치하면 관리 블록 하나를 제자리에서 교체합니다. 중복되지 않고 내용이

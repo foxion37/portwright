@@ -18,8 +18,43 @@ from .review import collect, ledger_rows, prioritize, render, write_report
 from .sessions import commit_sessions, find_sessions, list_sessions, render_list, render_show, session_json
 
 
+def _content_home_override() -> str | None:
+    """One-line UTF-8 path in ~/.config/portwright/content-home, when it names an existing directory."""
+    pointer = Path("~/.config/portwright/content-home").expanduser()
+    try:
+        configured = pointer.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not configured:
+        return None
+    candidate = Path(configured).expanduser()
+    if not candidate.is_absolute():
+        candidate = Path.home() / candidate  # relative entries resolve against the user's home, never the process cwd
+    if candidate.is_dir():
+        return str(candidate)
+    return None
+
+
+def _write_content_home_pointer(root: Path, user_home: Path) -> bool:
+    """Point ~/.config/portwright/content-home at this content home. Returns True when written/changed."""
+    pointer = user_home / ".config" / "portwright" / "content-home"
+    line = str(root) + "\n"
+    try:
+        if pointer.is_file() and pointer.read_text(encoding="utf-8") == line:
+            return False
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        pointer.write_text(line, encoding="utf-8")
+    except OSError:
+        return False
+    return True
+
+
 def _root(value: str | None) -> Path:
-    return Path(value or os.environ.get("PORTWRIGHT_HOME") or PACKAGE_ROOT).expanduser().resolve()
+    if not value:
+        value = os.environ.get("PORTWRIGHT_HOME")
+    if not value:
+        value = _content_home_override()
+    return Path(value or PACKAGE_ROOT).expanduser().resolve()
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -134,6 +169,8 @@ def _parser() -> argparse.ArgumentParser:
     status_page.add_argument("--out", help="Output file (default: <home>/_local/status.html)")
     status_page.add_argument("--days", type=int, default=30, help="Window for sessions, preflights and drafts (default 30)")
     status_page.add_argument("--user-home")
+    status_page.add_argument("--json", action="store_true", help="Print a single-line JSON summary; no HTML is written")
+    status_page.add_argument("--text", action="store_true", help="Print a short Korean text summary; no HTML is written")
     status_page.add_argument("--open", action="store_true", help="Open the page in the default browser")
 
     models = sub.add_parser("models", help="Show the task-class to model-tier routing table agents should follow")
@@ -393,6 +430,9 @@ def _sync(args: argparse.Namespace) -> int:
         print(f"portwright: host {host!r} is not declared in {CONFIG_FILE}; add it under \"hosts\" "
               "or list this machine's short hostname in its \"hostnames\", or set PORTWRIGHT_HOST", file=sys.stderr)
         return 1
+    pointer_written = not args.dry_run and _write_content_home_pointer(root, user_home)
+    if pointer_written and not args.json:
+        print(f"content-home: {root} recorded in ~/.config/portwright/content-home")
     results: list[dict[str, str]] = []
     for client_id in declared:
         health = manager.inspect(client_id)
@@ -529,9 +569,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "doctor":
             return _doctor(args)
         if args.command == "status":
-            from .status_page import open_page, write_status
+            from .status_page import collect_status, open_page, render_text, write_status
 
             user_home = Path(args.user_home).expanduser().resolve() if args.user_home else None
+            if args.json or args.text:
+                status = collect_status(_root(args.home), days=args.days, user_home=user_home)
+                if args.json:
+                    print(json.dumps(status, ensure_ascii=False))
+                else:
+                    print(render_text(status), end="")
+                return 0
             page = write_status(_root(args.home), Path(args.out) if args.out else None, days=args.days, user_home=user_home)
             print(page)
             if args.open:

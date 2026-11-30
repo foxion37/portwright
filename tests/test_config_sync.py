@@ -156,6 +156,22 @@ class SyncTest(Base):
         self.assertIn("[NOT-INSTALLED] oh-my-pi:", text)
         self.assertIn("[HINT] portwright.json not found", text)
 
+    def test_sync_writes_the_content_home_pointer(self) -> None:
+        self.write(CONFIG)
+        code, text = run("sync", *self.args)
+        self.assertEqual(code, 0, text)
+        pointer = self.user / ".config" / "portwright" / "content-home"
+        self.assertEqual(pointer.read_text(encoding="utf-8"), str(self.home.resolve()) + "\n")
+        self.assertIn("content-home:", text)
+        code, text = run("sync", *self.args)
+        self.assertNotIn("content-home:", text)  # unchanged pointer is silent
+
+    def test_sync_dry_run_writes_no_pointer(self) -> None:
+        self.write(CONFIG)
+        code, _ = run("sync", "--dry-run", *self.args)
+        self.assertEqual(code, 0)
+        self.assertFalse((self.user / ".config").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

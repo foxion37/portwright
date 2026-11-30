@@ -9,9 +9,9 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from .clients import ClientManager
+from .clients import CLIENTS, ClientManager
 from .config import load_config, resolve_host
-from .contracts import PACKAGE_ROOT, parse_frontmatter, split_frontmatter
+from .contracts import PACKAGE_ROOT, parse_frontmatter, resource_path, split_frontmatter
 from .sessions import DRAFTS_FILE, SESSIONS_DIR, _read_jsonl, iter_ledger_rows, list_sessions
 
 STALE_DAYS = 90
@@ -73,9 +73,14 @@ def _counts(home: Path) -> dict[str, int]:
     }
 
 
-def _stale_notes(home: Path, today: date) -> list[list[object]]:
+def _version(root: Path) -> str:
+    path = resource_path(root, "VERSION")
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else "unknown"
+
+
+def _stale_entries(home: Path, today: date) -> list[dict[str, Any]]:
     cutoff = today - timedelta(days=STALE_DAYS)
-    found: list[tuple[str, str, int]] = []
+    found: list[dict[str, Any]] = []
     for directory in (home / "services", home / "services" / "_private"):
         for path in _notes(directory):
             raw = _frontmatter(path).get("last_verified")
@@ -84,8 +89,14 @@ def _stale_notes(home: Path, today: date) -> list[list[object]]:
             except ValueError:
                 continue
             if verified < cutoff:
-                found.append((verified.isoformat(), path.relative_to(home).as_posix(), (today - verified).days))
-    return [[rel, stamp, f"{age}일"] for stamp, rel, age in sorted(found)]
+                found.append({"path": path.relative_to(home).as_posix(),
+                              "last_verified": verified.isoformat(),
+                              "days": (today - verified).days})
+    return sorted(found, key=lambda item: (item["last_verified"], item["path"]))
+
+
+def _stale_notes(home: Path, today: date) -> list[list[object]]:
+    return [[entry["path"], entry["last_verified"], f"{entry['days']}일"] for entry in _stale_entries(home, today)]
 
 
 def _draft_rows(home: Path) -> list[dict[str, Any]]:
@@ -125,6 +136,45 @@ def _clients_section(home: Path, user_home: Path) -> str:
             rows.append([name + (" (현재)" if here else ""), client_id, state or "-", detail or "-"])
     note = "" if current in config.hosts else f'<p class="mut">현재 호스트 {_e(current)} 는 portwright.json 에 선언되어 있지 않습니다.</p>'
     return note + _table(["호스트", "Client", "상태", "상세"], rows, "선언된 호스트가 없습니다.")
+
+
+def _clients_state(home: Path, user_home: Path) -> dict[str, Any]:
+    """Current host's Client states and drift, mirroring `client doctor`'s ok-vs-drift decision."""
+    config = load_config(home)
+    host = resolve_host(config)
+    if config is None:
+        return {"host": host, "clients": [], "drift": {"count": 0, "clients": []},
+                "no_config": True, "host_undeclared": False}
+    manager = ClientManager(home, user_home)
+    entry = config.hosts.get(host)
+    declared = entry.clients if entry else None
+    host_undeclared = declared is None
+    clients: list[dict[str, str]] = []
+    if declared is not None:
+        for client_id in declared:
+            try:
+                health = manager.inspect(client_id)
+                state, detail = health.state, health.detail
+            except (OSError, RuntimeError, ValueError) as error:
+                state, detail = "error", str(error)
+            clients.append({"client": client_id, "state": state, "detail": detail})
+    drift_clients: list[str] = []
+    if declared is not None:
+        for client_id in CLIENTS:
+            if CLIENTS[client_id].mode == "manual":
+                continue
+            try:
+                state = manager.inspect(client_id).state
+            except (OSError, RuntimeError, ValueError):
+                state = "not-installed"
+            if client_id in declared and state != "ok":
+                drift_clients.append(client_id)
+            elif client_id not in declared and state in {"ok", "partial"}:
+                drift_clients.append(client_id)
+    count = len(drift_clients) + (1 if host_undeclared else 0)
+    return {"host": host, "clients": clients,
+            "drift": {"count": count, "clients": drift_clients},
+            "no_config": False, "host_undeclared": host_undeclared}
 
 
 def render_status(home: Path, *, days: int = 30, user_home: Path | None = None, today: date | None = None) -> str:
@@ -189,6 +239,61 @@ def write_status(home: Path, out: Path | None, *, days: int = 30, user_home: Pat
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(render_status(home, days=days, user_home=user_home), encoding="utf-8")
     return target
+
+
+def collect_status(home: Path, *, days: int = 30, user_home: Path | None = None, today: date | None = None) -> dict[str, Any]:
+    home = Path(home).resolve()
+    today = today or date.today()
+    user_home = user_home or Path.home()
+    cutoff = (today - timedelta(days=days)).isoformat()
+
+    counts = _counts(home)
+    sessions = list_sessions(home, days=days, today=today)
+    ledger = [row for row in iter_ledger_rows(home) if str(row.get("date", "")) >= cutoff]
+    drafts_window = [row for row in _draft_rows(home) if str(row.get("ts", ""))[:10] >= cutoff]
+    stale = _stale_entries(home, today)
+    clients_state = _clients_state(home, user_home)
+
+    return {
+        "version": _version(home),
+        "home": str(home),
+        "host": clients_state["host"],
+        "counts": counts,
+        "stale_count": len(stale),
+        "stale": stale,
+        "window_days": days,
+        "sessions": len(sessions),
+        "preflights": len(ledger),
+        "learning_drafts": len(drafts_window),
+        "clients": clients_state["clients"],
+        "drift": clients_state["drift"],
+        "no_config": clients_state["no_config"],
+        "host_undeclared": clients_state["host_undeclared"],
+    }
+
+
+def render_text(status: dict[str, Any]) -> str:
+    counts = status["counts"]
+    clients = status["clients"]
+    ok = [client["client"] for client in clients if client["state"] == "ok"]
+    missing = [client["client"] for client in clients if client["state"] != "ok"]
+    if clients:
+        parts = [f"{name} ok" for name in ok]
+        if missing:
+            parts.append("누락 " + ", ".join(missing))
+        client_line = " · ".join(parts)
+    else:
+        client_line = "호스트 미선언" if status["host_undeclared"] else "선언된 Client 없음"
+    lines = [
+        f"portwright {status['version']} — {status['home']}",
+        (f"절차 {counts['procedures']} · 교훈 {counts['lessons']} · 비공개 {counts['private']} · "
+         f"초안 노트 {counts['drafts']} · 오래된 노트 {status['stale_count']}"),
+        f"Client 연결 ({status['host']}): {client_line}",
+        (f"최근 {status['window_days']}일: 세션 {status['sessions']} · "
+         f"preflight {status['preflights']} · 학습 초안 {status['learning_drafts']}"),
+        "전체 현황: portwright status --open",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def open_page(path: Path) -> None:

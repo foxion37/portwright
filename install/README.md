@@ -228,6 +228,10 @@ session commit. It skips a content home that is the code checkout, a detached
 HEAD, or a repository in the middle of a rebase, merge or bisect.
 For Claude Code, Oh My Pi and Codex, sync also registers the `portwright` and `portwright-skills` MCP servers; other Clients still register them by hand (see the generic command below). `portwright status [--open]` renders a static HTML overview of notes, sessions, per-host wiring and recent evidence to `_local/status.html`.
 
+### Oh My Pi status line and `/portwright`
+
+Syncing the Oh My Pi Client also copies `install/omp-plugin/extensions/portwright.ts` to `~/.omp/agent/extensions/portwright.ts`. Once `omp` restarts (extensions load at startup only), its status line gains one segment — `portwright 100n·0st·ok` counts notes and flags stale notes or Client drift — and typing `/portwright` (optionally `status`, `open`, `sync` or `doctor`) prints a summary into the conversation without spending model context on it. A file you edited yourself is never overwritten: sync stops with a refusal unless the copy still carries the `// @portwright-managed` marker. `portwright status --json` prints the same data as one machine-readable line, and `--text` the short Korean summary; neither writes HTML. Commands without `--home` also read the content-home path from `~/.config/portwright/content-home` when `PORTWRIGHT_HOME` is unset, which is how the extension resolves the home in bare `omp` sessions.
+
 ### Behaviour of install and remove
 
 - **Idempotent**: reinstalling replaces the one managed block in place; it is

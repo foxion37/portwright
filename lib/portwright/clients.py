@@ -23,6 +23,8 @@ END = "<!-- portwright:end -->"
 MCP_START = "# portwright:mcp:start"
 MCP_END = "# portwright:mcp:end"
 MCP_SERVERS = ("portwright", "portwright-skills")
+OMP_EXTENSION_MARKER = "// @portwright-managed"
+OMP_EXTENSION_TARGET = ".omp/agent/extensions/portwright.ts"
 
 _TOML_PART = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)"""
 _TOML_KEY = rf"{_TOML_PART}(?:\s*\.\s*{_TOML_PART})*"
@@ -67,6 +69,7 @@ class ClientSpec:
     skills: bool = False
     preamble: str | None = None
     mcp: McpSpec | None = None
+    omp_extension: bool = False
 
 
 CLIENTS = {
@@ -78,7 +81,7 @@ CLIENTS = {
     "gemini-cli": ClientSpec("gemini-cli", "managed", ".gemini/GEMINI.md"),
     "hermes": ClientSpec("hermes", "managed", ".hermes/SOUL.md"),
     "oh-my-pi": ClientSpec("oh-my-pi", "managed", ".omp/agent/AGENTS.md",
-                           mcp=McpSpec(".omp/agent/mcp.json", "json")),
+                           mcp=McpSpec(".omp/agent/mcp.json", "json"), omp_extension=True),
     "opencode": ClientSpec("opencode", "managed", ".config/opencode/AGENTS.md"),
     "vscode": ClientSpec(
         "vscode",
@@ -105,6 +108,8 @@ class ClientManager:
             target.read_text(encoding="utf-8")
         if spec.skills:
             self._preflight_skill_links(client_id)
+        if spec.omp_extension:
+            self._preflight_omp_extension()
         if spec.mcp:
             self._plan_mcp(spec.mcp, remove=False)
         if spec.mode == "managed":
@@ -117,6 +122,8 @@ class ClientManager:
                 self._write_mcp(*plan)
         if spec.skills:
             self._install_skill_links(client_id)
+        if spec.omp_extension:
+            self._install_omp_extension()
         return self.inspect(client_id)
 
     def remove(self, client_id: str) -> ClientHealth:
@@ -135,6 +142,8 @@ class ClientManager:
                 self._write_mcp(*plan)
         if spec.skills:
             self._remove_skill_links(client_id)
+        if spec.omp_extension:
+            self._remove_omp_extension()
         return self.inspect(client_id)
 
     def inspect(self, client_id: str) -> ClientHealth:
@@ -163,6 +172,10 @@ class ClientManager:
             mcp_state = self._mcp_state(spec.mcp)
             checks.append(mcp_state == "ok")
             details.append(f"mcp={mcp_state}")
+        if spec.omp_extension:
+            extension_state = self._omp_extension_state()
+            checks.append(extension_state == "ok")
+            details.append(f"omp-extension={extension_state}")
         if checks and all(checks):
             state = "ok"
         elif any(checks):
@@ -230,6 +243,84 @@ class ClientManager:
             source = PACKAGE_ROOT / "skills" / skill
             if destination.is_symlink() and destination.resolve() == source.resolve():
                 destination.unlink()
+
+    def _omp_extension_source(self) -> Path:
+        return resource_path(self.root, "install/omp-plugin/extensions/portwright.ts")
+
+    def _omp_extension_target(self) -> Path:
+        return self._safe_path(OMP_EXTENSION_TARGET)
+
+    @staticmethod
+    def _has_omp_marker(path: Path) -> bool:
+        """True when a `//` comment line within the first three lines carries the portwright marker."""
+        try:
+            with open(path, encoding="utf-8", newline="") as handle:
+                for _ in range(3):
+                    line = handle.readline()
+                    if line == "":
+                        break
+                    if line.lstrip().startswith("//") and OMP_EXTENSION_MARKER in line:
+                        return True
+        except (OSError, UnicodeDecodeError):
+            return False
+        return False
+
+    def _omp_extension_bytes(self) -> bytes:
+        """Shipped extension with the runtime CLI path of THIS install substituted in."""
+        raw = self._omp_extension_source().read_bytes()
+        binary = (PACKAGE_ROOT / "bin" / "portwright").as_posix().encode("utf-8")
+        return raw.replace(b"__PORTWRIGHT_BIN__", binary)
+
+    def _preflight_omp_extension(self) -> None:
+        target = self._omp_extension_target()
+        if not target.is_file():
+            return
+        if target.read_bytes() == self._omp_extension_bytes():
+            return
+        if not self._has_omp_marker(target):
+            raise RuntimeError(f"refusing to overwrite user-modified {OMP_EXTENSION_TARGET}")
+
+    def _install_omp_extension(self) -> None:
+        target = self._omp_extension_target()
+        shipped = self._omp_extension_bytes()
+        if target.is_file() and target.read_bytes() == shipped:
+            return
+        if target.is_file() and not self._has_omp_marker(target):
+            raise RuntimeError(f"refusing to overwrite user-modified {OMP_EXTENSION_TARGET}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        self._backup(target)
+        self._atomic_write(target, shipped.decode("utf-8"))
+
+    def _remove_omp_extension(self) -> None:
+        try:
+            target = self._omp_extension_target()
+        except RuntimeError:
+            return  # symlinked target is unmanaged; leave it for the user
+        if not target.is_file():
+            return
+        try:
+            current = target.read_bytes()
+        except OSError:
+            return
+        if current == self._omp_extension_bytes() or self._has_omp_marker(target):
+            if current != self._omp_extension_bytes():
+                self._backup(target)  # user edits under a managed marker are preserved, never silently lost
+            target.unlink()
+
+    def _omp_extension_state(self) -> str:
+        """`ok`, `missing`, `stale` (managed but differing), or `unmanaged` (no marker)."""
+        try:
+            target = self._omp_extension_target()
+        except RuntimeError:
+            return "unmanaged"
+        if not target.is_file():
+            return "missing"
+        try:
+            if target.read_bytes() == self._omp_extension_bytes():
+                return "ok"
+        except OSError:
+            return "stale"
+        return "stale" if self._has_omp_marker(target) else "unmanaged"
 
     def _canonical_block(self) -> str:
         template = resource_path(self.root, "install/snippets/portwright.block.md").read_text(encoding="utf-8")
