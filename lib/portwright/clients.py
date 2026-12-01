@@ -160,6 +160,7 @@ class _TomlScan:
     inline: bool = False  # `mcp_servers = { ... }`
     escaped: bool = False  # a quoted key with an escape the scanner cannot decode
     first_fence: int | None = None  # first line that opens a multi-line string
+    orphan: int | None = None  # line of a lone start/end marker (no complete region)
 
     @property
     def region(self) -> list[str]:
@@ -729,9 +730,10 @@ class ClientManager:
                  if name not in scan.loose and values.get(name) == {"command": entry["command"], "args": entry["args"]}}
         if not names:
             return None
-        if tomllib is None and scan.first_fence is not None and any(
-                _owned_table(parts) and index > scan.first_fence for index, parts, _ in scan.headers):
-            return None  # without a parser, a header after a multi-line string might sit inside that string
+        if tomllib is None and scan.first_fence is not None and (
+                (scan.orphan is not None and scan.orphan > scan.first_fence)
+                or any(_owned_table(parts) and index > scan.first_fence for index, parts, _ in scan.headers)):
+            return None  # without a parser, a header or marker after a multi-line string might sit inside that string
         lines = scan.lines
         starts = [index for index, _, _ in scan.headers]
         spans: list[tuple[int, int]] = []
@@ -742,6 +744,8 @@ class ClientManager:
                 while end > index and (not lines[end].strip() or lines[end].lstrip().startswith("#")):
                     end -= 1
                 spans.append((index, end))
+        if scan.orphan is not None and not any(a <= scan.orphan <= b for a, b in spans):
+            spans.append((scan.orphan, scan.orphan))
         for start, end in sorted(spans, reverse=True):
             before, after = lines[:start], lines[end + 1:]
             if before and not before[-1].strip() and (not after or not after[0].strip()):
@@ -835,22 +839,36 @@ class ClientManager:
                     parts.append(part[1:-1] if part[0] in "\"'" else part)
             return parts
 
+        starts: list[int] = []
+        ends: list[int] = []
+        marker_fence = ""
+        for index, raw in enumerate(lines):
+            line = raw.strip()
+            if marker_fence:
+                marker_fence = self._fence_after(line, marker_fence)
+                continue
+            if line == MCP_START:
+                starts.append(index)
+            elif line == MCP_END:
+                ends.append(index)
+            else:
+                marker_fence = self._fence_after(line, marker_fence)
+        orphan: int | None = None
+        if len(starts) > 1 or len(ends) > 1 or (starts and ends and ends[0] < starts[0]):
+            raise unbalanced
+        if starts and ends:
+            start, end = starts[0], ends[0]
+        elif starts or ends:
+            orphan = (starts or ends)[0]  # Codex dropped half the region's markers; judge the tables by value
+
         for index, raw in enumerate(lines):
             line = raw.strip()
             if fence:
                 fence = self._fence_after(line, fence)
                 continue
-            if line == MCP_START:
-                if start is not None:
-                    raise unbalanced
-                start = index
+            if start is not None and end is not None and start <= index <= end:
                 continue
-            if line == MCP_END:
-                if start is None or end is not None:
-                    raise unbalanced
-                end = index
-                continue
-            if (start is not None and end is None) or not line or line.startswith("#"):
+            if not line or line.startswith("#"):
                 continue
             header = _TOML_TABLE.match(line)
             assign = None if header else _TOML_ASSIGN.match(line)
@@ -872,10 +890,10 @@ class ClientManager:
             fence = self._fence_after(line, fence)
             if fence and first_fence is None:
                 first_fence = index
-        if (start is None) != (end is None):
-            raise unbalanced
+        if orphan is not None and not outside:
+            raise unbalanced  # a lone marker with no tables to explain it: nothing to adopt, appending a region would duplicate it
         return _TomlScan(lines, start, end, tuple(outside), tuple(headers), tuple(assigns),
-                         frozenset(loose), inline, escaped, first_fence)
+                         frozenset(loose), inline, escaped, first_fence, orphan)
 
     @staticmethod
     def _read_raw(path: Path) -> str:

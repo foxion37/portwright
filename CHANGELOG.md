@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.4] - 2026-12-01
+
+### Fixed
+- `codex mcp add` can rewrite `~/.codex/config.toml` so that only one of the `# portwright:mcp:start/end` markers survives. A lone marker is now treated as a comment: equal portwright tables count as installed and sync leaves the file untouched; `client remove` deletes the tables and the lone marker line. Duplicate markers, an end before a start, or a lone marker with no portwright tables are still refused as unbalanced; different values give the "defined outside the region" refusal.
+
 ## [4.4.3] - 2026-12-01
 
 ### Fixed

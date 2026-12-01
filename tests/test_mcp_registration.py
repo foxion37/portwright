@@ -424,7 +424,6 @@ class RefusalTest(McpBase):
 
     def test_unbalanced_codex_markers_are_refused(self) -> None:
         cases = (
-            f"{MCP_START}\n[mcp_servers.portwright]\n",
             f"{MCP_END}\n",
             f"{MCP_START}\n{MCP_END}\n{MCP_START}\n{MCP_END}\n",
         )
@@ -438,6 +437,16 @@ class RefusalTest(McpBase):
                 self.assertEqual(self.backups(self.codex), [])
                 self.assertFalse((self.user / ".codex" / "AGENTS.md").exists())
                 self.assertEqual(self.client("remove", "codex")[0], 2)
+
+    def test_lone_marker_next_to_a_different_table_is_refused_as_outside_the_region(self) -> None:
+        text = f"{MCP_START}\n[mcp_servers.portwright]\n"
+        self.write_text(self.codex, text)
+        code, output = self.client("install", "codex")
+        self.assertEqual(code, 2, output)
+        self.assertIn("defined outside", output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+        self.assertEqual(self.client("remove", "codex")[0], 0)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
 
     @unittest.skipIf(tomllib is None, "TOML syntax validation needs Python 3.11+")
     def test_invalid_toml_is_refused(self) -> None:
@@ -699,6 +708,98 @@ class CodexUnmarkedTest(McpBase):
         self.wire(text)
         with mock.patch("portwright.clients.tomllib", None):
             code, output = self.client("remove", "codex")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+
+
+    STITCH = '[mcp_servers.stitch]\nargs = [ "x" ]\ncommand = "stitch"\n'
+    FILLER = "".join(f'[projects.p{i}]\ntrust = "yes"\n\n' for i in range(40))
+
+    def orphaned(self, marker: str, portwright: str | None = None) -> str:
+        """Tables, a table Codex added after them, a long unrelated stretch, then a lone marker."""
+        head = f"{self.HEAD}{self.skills()}\n{portwright or self.portwright()}\n{self.STITCH}\n{self.FILLER}"
+        return f"{marker}\n{head}" if marker == MCP_START else f"{head}{marker}\n"
+
+    def test_a_lone_marker_with_equal_tables_is_ok_and_left_alone(self) -> None:
+        self.write_json(self.home / "portwright.json", {"version": 1, "hosts": {"mini": {"clients": ["codex"]}}})
+        os.environ["PORTWRIGHT_HOST"] = "mini"
+        for marker in (MCP_END, MCP_START):
+            with self.subTest(marker=marker):
+                text = self.orphaned(marker)
+                self.wire(text)
+                self.assertIn("mcp=ok", self.client("doctor", "codex")[1])
+                code, output = self.run_cli("sync", "--json", *self.args)
+                self.assertEqual(code, 0, output)
+                self.assertEqual([row["status"] for row in json.loads(output)["clients"]], ["already-ok"])
+                code, output = self.client("install", "codex")
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.codex.read_bytes(), text.encode("utf-8"))
+                self.assertEqual(self.backups(self.codex), [])
+
+    def test_a_lone_marker_with_different_tables_gets_the_outside_region_refusal(self) -> None:
+        for marker in (MCP_END, MCP_START):
+            with self.subTest(marker=marker):
+                text = self.orphaned(marker, self.portwright(self.home.parent / "elsewhere")).replace(self.skills() + "\n", "")
+                self.wire(text)
+                self.assertIn("mcp=stale", self.client("doctor", "codex")[1])
+                code, output = self.client("install", "codex")
+                self.assertEqual(code, 2, output)
+                self.assertIn("defined outside", output)
+                self.assertNotIn("unbalanced", output)
+                self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+                code, output = self.client("remove", "codex")
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+
+    def test_remove_deletes_the_tables_and_the_lone_marker_only(self) -> None:
+        for marker in (MCP_END, MCP_START):
+            with self.subTest(marker=marker):
+                self.wire(self.orphaned(marker))
+                code, output = self.client("remove", "codex")
+                self.assertEqual(code, 0, output)
+                rest = f"{self.HEAD}{self.STITCH}\n{self.FILLER}"
+                self.assertEqual(self.codex.read_text(encoding="utf-8"),
+                                 rest.rstrip("\n") + "\n" if marker == MCP_END else rest)
+
+    def test_a_lone_marker_without_tables_is_still_refused(self) -> None:
+        text = f'model = "x"\n{MCP_END}\n'
+        self.wire(text)
+        self.assertIn("mcp=stale", self.client("doctor", "codex")[1])
+        code, output = self.client("install", "codex")
+        self.assertEqual(code, 2, output)
+        self.assertIn("unbalanced", output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+
+    def test_ambiguous_marker_layouts_are_still_refused(self) -> None:
+        body = f"{self.skills()}\n{self.portwright()}"
+        for text in (
+            f"{body}{MCP_END}\n{MCP_END}\n",
+            f"{MCP_START}\n{body}{MCP_START}\n",
+            f"{MCP_END}\n{body}{MCP_START}\n",
+        ):
+            with self.subTest(text=text):
+                self.wire(text)
+                self.assertIn("mcp=stale", self.client("doctor", "codex")[1])
+                code, output = self.client("install", "codex")
+                self.assertEqual(code, 2, output)
+                self.assertIn("unbalanced", output)
+                code, output = self.client("remove", "codex")
+                self.assertEqual(code, 2, output)
+                self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+
+    def test_without_a_parser_remove_skips_a_lone_marker_after_a_multiline_string(self) -> None:
+        text = f'{self.skills()}\n{self.portwright()}\n[notes]\ntext = """\nx\n"""\n{MCP_END}\n'
+        self.wire(text)
+        with mock.patch("portwright.clients.tomllib", None):
+            code, output = self.client("remove", "codex")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+
+    def test_markers_inside_multiline_strings_do_not_count(self) -> None:
+        text = f'[notes]\ntext = """\n{MCP_START}\n{MCP_END}\n{MCP_END}\n"""\n\n{self.skills()}\n{self.portwright()}'
+        self.wire(text)
+        self.assertIn("mcp=ok", self.client("doctor", "codex")[1])
+        code, output = self.client("install", "codex")
         self.assertEqual(code, 0, output)
         self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
 
