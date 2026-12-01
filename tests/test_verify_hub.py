@@ -1514,6 +1514,86 @@ for await (const line of createInterface({input:process.stdin})) {
         with self.assertRaisesRegex(self.module.Blocked, "tail-receipts-missing"):
             runner.seal_tail({health, target}, [], timeout=0.01)
 
+    def _fake_tail_runner(self, evidence_dir=None):
+        runner = self.module.Hub.__new__(self.module.Hub)
+        runner.origin = "https://hub.test"
+        runner.run_id = "12345678-1234-1234-1234-123456789abc"
+        runner.evidence_dir = evidence_dir
+        runner.tail_broken = runner.tail_pending = False
+        runner.tail_last_event = None
+        runner.tail = type("Tail", (), {"poll": lambda self: None})()
+        runner.stop_tail = lambda: None
+        runner.tail_events = []
+        return runner
+
+    def test_seal_tail_default_window_is_two_minutes(self):
+        import inspect
+        default = inspect.signature(self.module.Hub.seal_tail).parameters["timeout"].default
+        self.assertEqual(default, 120)
+
+    def test_late_receipts_inside_window_seal_the_tail(self):
+        runner = self._fake_tail_runner()
+        run = runner.run_id
+        urls = {runner.origin + "/healthz?verify=" + run + "-start",
+                runner.origin + "/mcp?verify=" + run + "-1"}
+        def feed():
+            for url in sorted(urls):
+                time.sleep(0.4)
+                runner.tail_events.append({"outcome": "ok", "event": {"request": {"url": url}}})
+        feeder = Thread(target=feed)
+        feeder.start()
+        try:
+            runner.seal_tail(urls, ["synthetic-leak"], timeout=10)
+        finally:
+            feeder.join()
+        self.assertEqual(len(runner.tail_events), 2)
+
+    def test_missing_receipts_block_and_write_diagnostics_without_samples(self):
+        sample = "synthetic-leak-sample"
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._fake_tail_runner(Path(tmp))
+            run = runner.run_id
+            start = runner.origin + "/healthz?verify=" + run + "-start"
+            got = runner.origin + "/mcp?verify=" + run + "-1"
+            lost = runner.origin + "/mcp?verify=" + run + "-2"
+            end = runner.origin + "/healthz?verify=" + run + "-end"
+            runner.tail_events = [
+                {"outcome": "ok", "logs": ["noise"], "event": {"request": {"url": url + "&secret=hidden"}}}
+                for url in (start,)] + [
+                {"outcome": "ok", "logs": ["noise"], "event": {"request": {"url": got}}}]
+            runner.tail_last_event = time.monotonic() - 1.0
+            # start event above carries a trailing query, so it counts as missing too.
+            with self.assertRaisesRegex(self.module.Blocked, "tail-receipts-missing"):
+                runner.seal_tail({start, got, lost, end}, [sample], timeout=0.05)
+            record = json.loads((Path(tmp) / (run + ".tail-diagnostics.json")).read_text())
+            self.assertEqual(record["expected_markers"], 4)
+            self.assertEqual(record["received_markers"], 1)
+            self.assertEqual(record["missing_count"], 3)
+            self.assertEqual(record["missing_markers"], sorted([
+                "/healthz?verify=" + run + "-start", "/healthz?verify=" + run + "-end",
+                "/mcp?verify=" + run + "-2"]))
+            self.assertEqual(record["events_captured"], 2)
+            self.assertFalse(record["tail_broken"])
+            self.assertFalse(record["tail_pending"])
+            self.assertFalse(record["complete_before_stop"])
+            self.assertGreaterEqual(record["elapsed_seconds"], 0.05)
+            self.assertGreaterEqual(record["last_event_before_window_end_seconds"], 1.0)
+            raw = (Path(tmp) / (run + ".tail-diagnostics.json")).read_text()
+            for forbidden in (sample, "hidden", "noise", "secret=", "https://"):
+                self.assertNotIn(forbidden, raw)
+
+    def test_diagnostics_not_written_when_tail_sealed_or_without_evidence_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._fake_tail_runner(Path(tmp))
+            url = runner.origin + "/healthz?verify=" + runner.run_id + "-start"
+            runner.tail_events = [{"outcome": "ok", "event": {"request": {"url": url}}}]
+            runner.seal_tail({url}, [], timeout=1)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            runner.tail_events = []
+            runner.evidence_dir = None
+            with self.assertRaisesRegex(self.module.Blocked, "tail-receipts-missing"):
+                runner.seal_tail({url}, [], timeout=0.01)
+
     def test_overlap_requires_two_live_runs_and_pending_work(self):
         module = self.module
         def run(identifier, status="queued", conclusion=None):

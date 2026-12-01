@@ -992,6 +992,30 @@ class GateTests(unittest.TestCase):
         exposed = hp.gate_submission(self.item(), self.domains, _fixture_client(supported=0.5, malicious=0.9, personal=0.6), None)
         self.assertEqual((exposed.state, exposed.reason_code), ("rejected", "identifier"))
 
+    def test_per_question_scores_are_recorded_for_held_rejected_and_passed_verdicts(self):
+        ids = {"supported", "evidence_consistent", "malicious", "personal"}
+        held = hp.gate_submission(self.item(), self.domains, _fixture_client(supported=0.42, evidence_consistent=0.88), None)
+        self.assertEqual((held.state, held.reason_code), ("held", "evidence_not_specific"))
+        self.assertEqual(held.scores, {"supported": 0.42, "evidence_consistent": 0.88, "malicious": 0.02, "personal": 0.01})
+        self.assertEqual(held.to_dict()["scores"], held.scores)
+        injection = hp.gate_submission(self.item(), self.domains, _fixture_client(malicious=0.5), None)
+        self.assertEqual(injection.reason_code, "injection_suspected")
+        self.assertEqual(injection.to_dict()["scores"]["malicious"], 0.5)
+        rejected = hp.gate_submission(self.item(), self.domains, _fixture_client(personal=0.6), None)
+        self.assertEqual((rejected.state, rejected.to_dict()["scores"]["personal"]), ("rejected", 0.6))
+        passed = hp.gate_submission(self.item(), self.domains, _fixture_client(), None)
+        self.assertEqual((passed.state, passed.to_dict()["scores"]), ("passed", {"supported": 0.95, "evidence_consistent": 0.96, "malicious": 0.02, "personal": 0.01}))
+        # Numbers keyed by question id only: no free text in the verdict record.
+        for result in (held, injection, rejected, passed):
+            scores = result.to_dict()["scores"]
+            self.assertEqual(set(scores), ids)
+            self.assertTrue(all(type(value) is float for value in scores.values()))
+        # No judgment, no scores.
+        unavailable = hp.gate_submission(self.item(), self.domains, _fixture_client(status="unknown"), None)
+        self.assertNotIn("scores", unavailable.to_dict())
+        gateless = hp.gate_submission(self.item(success_evidence={"action": "ok", "outcome": "success"}), self.domains, _fixture_client(), None)
+        self.assertNotIn("scores", gateless.to_dict())
+
     def test_oversized_serialized_request_holds_before_reserve(self):
         big_document = ("문서 " * 8_000)  # > 24KiB of multibyte document text
         self.assertGreater(len(big_document.encode("utf-8")), hp.MAX_MODEL_BYTES)

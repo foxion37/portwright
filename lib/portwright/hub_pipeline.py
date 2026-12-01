@@ -180,10 +180,12 @@ class GitUnsafe(PipelineError):
 
 
 class _GateStop(Exception):
-    def __init__(self, state: str, reason_code: str):
+    def __init__(self, state: str, reason_code: str, scores: dict[str, float] | None = None):
         super().__init__(reason_code)
         self.state = state
         self.reason_code = reason_code
+        # Per-question noul probabilities (question id -> number) when the model answered.
+        self.scores = scores
 
 
 # --------------------------------------------------------------------------- helpers
@@ -689,6 +691,7 @@ class GateResult:
     doc_digest: str | None = None
     gate_digest: str | None = None
     cost_micro_usd: int = 0
+    scores: dict | None = None
 
     def to_dict(self) -> dict:
         out = {"state": self.state, "reason_code": self.reason_code, "cost_micro_usd": self.cost_micro_usd}
@@ -696,6 +699,9 @@ class GateResult:
             value = getattr(self, key)
             if value is not None:
                 out[key] = value
+        if self.scores is not None:
+            # Question ids and numbers only: no document, note or evidence text.
+            out["scores"] = dict(self.scores)
         return out
 
 
@@ -705,7 +711,7 @@ def gate_submission(item: dict, official_domains: dict | None, model: Any, budge
     try:
         return _gate(item, official_domains, model, budget, progress)
     except _GateStop as stop:
-        return GateResult(stop.state, stop.reason_code, cost_micro_usd=progress["cost"])
+        return GateResult(stop.state, stop.reason_code, cost_micro_usd=progress["cost"], scores=stop.scores)
     except ModelRequestRejected:
         return GateResult("rejected", "secret", cost_micro_usd=progress["cost"])
     except PricingUnavailable:
@@ -738,7 +744,7 @@ def _gate(item: dict, official_domains: dict | None, model: Any, budget: Any, pr
     answers = _gate_answers(judgment)
     gateway.last_answers = dict(answers)
     digest = hub_contracts.gate_digest(revision=revision, doc_digest=document["digest"], answers=answers, policy=gate_policy(official_domains, fields["service_id"]))
-    return GateResult("passed", "ok", revision, document["digest"], digest, progress["cost"])
+    return GateResult("passed", "ok", revision, document["digest"], digest, progress["cost"], scores=dict(answers))
 
 
 _CATALOG: Any = None
@@ -951,11 +957,11 @@ def _gate_answers(judgment: Any) -> dict[str, float]:
               if not (answers[key] >= bound if direction == "ge" else answers[key] < bound)}
     if "personal" in failed:
         # §A-5: a personal-identifier suspicion is an immediate identifier rejection.
-        raise _GateStop("rejected", "identifier")
+        raise _GateStop("rejected", "identifier", answers)
     if "malicious" in failed:
-        raise _GateStop("held", "injection_suspected")
+        raise _GateStop("held", "injection_suspected", answers)
     if failed:
-        raise _GateStop("held", "evidence_not_specific")
+        raise _GateStop("held", "evidence_not_specific", answers)
     return answers
 
 

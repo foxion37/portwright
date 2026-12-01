@@ -219,6 +219,7 @@ class Hub:
         self.tail_broken = False
         self.tail_reader = None
         self.tail_pending = False
+        self.tail_last_event = None
         self.tail_stopping = False
         self.tail_snapshot = None
         self.start_time = time.time()
@@ -230,17 +231,20 @@ class Hub:
     def save_state(self):
         if self.evidence_dir is None:
             return
-        directory = self.evidence_dir
-        if directory.is_symlink():
-            raise Blocked("evidence-directory-unsafe")
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         record = {"schema_version": 1, "hub": self.hub, "scenario": self.scenario,
                   "run_id": self.run_id, "created": self.created,
                   "test_tokens": self.test_tokens, "budget_changed": self.budget_changed,
                   "unused_reservations": self.unused_reservations,
                   "race_operation_ids": self.race_operation_ids,
                   "old_cap": self.old_cap, "git_head": self.git_head}
-        target = directory / (self.run_id + ".json")
+        self.write_evidence(self.run_id + ".json", record)
+
+    def write_evidence(self, name, record):
+        directory = self.evidence_dir
+        if directory.is_symlink():
+            raise Blocked("evidence-directory-unsafe")
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        target = directory / name
         if target.is_symlink():
             raise Blocked("evidence-file-unsafe")
         fd, temporary = tempfile.mkstemp(dir=directory, prefix=".verify-")
@@ -721,6 +725,7 @@ class Hub:
             if value.get("samplingRate", value.get("sampleRate", 1)) != 1:
                 self.tail_broken = True
             self.tail_events.append(value)
+            self.tail_last_event = time.monotonic()
             buffer = stripped[index:]
 
     def tail_verify_urls(self):
@@ -780,40 +785,83 @@ class Hub:
                 self.tail.stdout.close()
                 self.tail.stderr.close()
 
-    def seal_tail(self, expected_urls, samples, *, timeout=30):
+    def tail_received(self):
+        received = set()
+        for event in tuple(self.tail_events):
+            if event.get("outcome") != "ok":
+                continue
+            request = event.get("event", {}).get("request", {})
+            url = request.get("url")
+            if isinstance(url, str):
+                received.add(url)
+            headers = request.get("headers")
+            if isinstance(headers, dict):
+                marker = next((value for key, value in headers.items() if key.lower() == "x-portwright-verify"), None)
+                if isinstance(marker, str) and re.fullmatch(
+                        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]+", marker):
+                    received.add(self.origin + "/mcp?verify=" + marker)
+        return received
+
+    def write_tail_diagnostics(self, expected_urls, samples, *, started, window_end,
+                               complete_before_stop):
+        """Best-effort record of why the tail window was not sealed.
+
+        Only counts, timings and benign marker identifiers are written; never URLs with
+        query strings, event bodies, or sample text. A write failure never changes the reason.
+        """
+        directory = getattr(self, "evidence_dir", None)
+        if directory is None:
+            return
+        try:
+            received = self.tail_received()
+            missing = []
+            for url in sorted(expected_urls - received):
+                path = url[len(self.origin):] if url.startswith(self.origin) else ""
+                if (re.fullmatch(r"/(?:healthz|mcp)\?verify=[A-Za-z0-9-]{1,80}", path)
+                        and not any(sample in path for sample in samples)):
+                    missing.append(path)
+                else:
+                    missing.append("<unrecognized>")
+            last = getattr(self, "tail_last_event", None)
+            record = {"schema_version": 1, "kind": "tail-diagnostics", "run_id": self.run_id,
+                      "expected_markers": len(expected_urls),
+                      "received_markers": len(expected_urls & received),
+                      "missing_markers": missing[:500], "missing_count": len(missing),
+                      "elapsed_seconds": round(window_end - started, 3),
+                      "complete_before_stop": complete_before_stop,
+                      "tail_broken": bool(self.tail_broken), "tail_pending": bool(self.tail_pending),
+                      "events_captured": len(self.tail_events),
+                      "last_event_before_window_end_seconds":
+                          None if last is None else round(window_end - last, 3)}
+            self.write_evidence(self.run_id + ".tail-diagnostics.json", record)
+        except Exception:  # diagnostics are best-effort: never change the verdict
+            pass
+
+    def seal_tail(self, expected_urls, samples, *, timeout=120):
         """One completed invocation receipt per marked request, then drain and join.
 
         An end marker alone is not a delivery barrier. Each sample request has its
         own safe URL marker; its completed tail event includes that invocation's logs.
         """
-        deadline = time.monotonic() + timeout
+        started = time.monotonic()
+        deadline = started + timeout
         complete = False
         while time.monotonic() < deadline:
             if self.tail_broken or self.tail is None or self.tail.poll() is not None:
                 break
-            received = set()
-            for event in tuple(self.tail_events):
-                if event.get("outcome") != "ok":
-                    continue
-                request = event.get("event", {}).get("request", {})
-                url = request.get("url")
-                if isinstance(url, str):
-                    received.add(url)
-                headers = request.get("headers")
-                if isinstance(headers, dict):
-                    marker = next((value for key, value in headers.items() if key.lower() == "x-portwright-verify"), None)
-                    if isinstance(marker, str) and re.fullmatch(
-                            r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]+", marker):
-                        received.add(self.origin + "/mcp?verify=" + marker)
-            if expected_urls <= received:
+            if expected_urls <= self.tail_received():
                 complete = True
                 break
             time.sleep(0.05)
+        window_end = time.monotonic()
         self.stop_tail()
         # No collector can mutate the evidence after join. Scan even when incomplete,
         # so an observed leak is a failure, never hidden behind a missing-receipt block.
         self.tail_snapshot = json.dumps(self.tail_events, ensure_ascii=False)
         require(not any(sample in self.tail_snapshot for sample in samples), "secret-leaked-tail")
+        if self.tail_broken or self.tail_pending or not complete:
+            self.write_tail_diagnostics(expected_urls, samples, started=started,
+                                        window_end=window_end, complete_before_stop=complete)
         if self.tail_broken:
             raise Blocked("tail-stream-broken")
         if self.tail_pending:

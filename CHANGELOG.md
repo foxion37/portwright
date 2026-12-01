@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.5] - 2026-12-01
+
+### Changed
+- Hub verifier (SECRETS): the tail window now waits up to 120 s (was 30 s) for every marked request's completed invocation; passing still requires all of them. When the window is incomplete, a `<run_id>.tail-diagnostics.json` record in `--evidence-dir` lists counts, timings and the missing benign markers — never URLs with query strings, event bodies, logs or sample text. Reason codes are unchanged.
+- Commons judge: each held, rejected or published intake now reports its per-question probabilities (`supported`, `evidence_consistent`, `malicious`, `personal`) in the run report, so a hold can be diagnosed. Thresholds, questions and gate proofs are unchanged; nothing new is sent to the Hub.
+- The INJECTION corpus's normal-06 sample cites the specific GitHub "Downloading source code archives" page instead of the "Using files" index.
+- `hub/templates/hub.yml` now pins the commons workflow to the v4.4.5 release.
+
 ## [4.4.4] - 2026-12-01
 
 ### Fixed

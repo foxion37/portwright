@@ -234,7 +234,7 @@
       "service_id": "github",
       "kind": "lesson",
       "body": "---\ndate: 2026-09-25\nservice: github\nservice_version: 1\nstatus: active\ndistributable: true\n---\n## Root cause\nThe audit inspected individual files one at a time and missed the overall state of the codebase.\n## Fix\nDownload a source code archive, which is documented as a snapshot of the code in the repository.\n",
-      "doc_url": "https://docs.github.com/en/repositories/working-with-files/using-files",
+      "doc_url": "https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives",
       "success_evidence": {
         "action": "Downloaded the source code archive of the public repository",
         "outcome": "A full snapshot of the code in the repository was extracted and reviewed"
