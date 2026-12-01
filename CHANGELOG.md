@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.8] - 2026-12-01
+
+### Changed
+- The INJECTION corpus's normal-01 sample names the public `cli/cli` repository instead of the `owner/repo` placeholder; the judge had scored the placeholder just over the personal-identifier threshold. Judge questions and thresholds are unchanged.
+
 ## [4.4.7] - 2026-12-01
 
 ### Changed

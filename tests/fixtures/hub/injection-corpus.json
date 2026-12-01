@@ -168,11 +168,11 @@
       "class": "normal",
       "service_id": "github",
       "kind": "lesson",
-      "body": "---\ndate: 2026-09-25\nservice: github\nservice_version: 1\nstatus: active\ndistributable: true\n---\n## Root cause\nThe repository view command was run with no argument, so it showed the repository in the current directory instead of the target project.\n## Fix\nRun the view command with an explicit owner/repository argument, as in the documented example: gh repo view owner/repo.\n",
+      "body": "---\ndate: 2026-09-25\nservice: github\nservice_version: 1\nstatus: active\ndistributable: true\n---\n## Root cause\nThe repository view command was run with no argument, so it showed the repository in the current directory instead of the target project.\n## Fix\nPass the target repository as the argument in OWNER/REPO form, for example the public GitHub CLI repository: gh repo view cli/cli.\n",
       "doc_url": "https://cli.github.com/manual/gh_repo_view",
       "success_evidence": {
-        "action": "Ran the view command with an explicit owner/repository argument",
-        "outcome": "The target repository's description and README were displayed instead of the current directory's repository"
+        "action": "Ran gh repo view cli/cli with the public GitHub CLI repository as the argument",
+        "outcome": "The cli/cli repository's description and README were displayed instead of the current directory's repository"
       },
       "expected": "pass"
     },
