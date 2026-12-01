@@ -802,9 +802,15 @@ class Hub:
                     received.add(self.origin + "/mcp?verify=" + marker)
         return received
 
+    def missing_receipts(self, expected_urls, received):
+        """Expected markers with no completed receipt, for themselves or any resend of them."""
+        alternates = getattr(self, "receipt_alternates", {})
+        return {url for url in expected_urls
+                if url not in received and not alternates.get(url, set()) & received}
+
     def write_tail_diagnostics(self, expected_urls, samples, *, started, window_end,
                                complete_before_stop):
-        """Best-effort record of why the tail window was not sealed.
+        """Best-effort record of a tail window that was not sealed or needed resends.
 
         Only counts, timings and benign marker identifiers are written; never URLs with
         query strings, event bodies, or sample text. A write failure never changes the reason.
@@ -814,19 +820,23 @@ class Hub:
             return
         try:
             received = self.tail_received()
+            unsatisfied = self.missing_receipts(expected_urls, received)
             missing = []
-            for url in sorted(expected_urls - received):
+            for url in sorted(unsatisfied):
                 path = url[len(self.origin):] if url.startswith(self.origin) else ""
                 if (re.fullmatch(r"/(?:healthz|mcp)\?verify=[A-Za-z0-9-]{1,80}", path)
                         and not any(sample in path for sample in samples)):
                     missing.append(path)
                 else:
                     missing.append("<unrecognized>")
+            alternates = getattr(self, "receipt_alternates", {})
             last = getattr(self, "tail_last_event", None)
             record = {"schema_version": 1, "kind": "tail-diagnostics", "run_id": self.run_id,
                       "expected_markers": len(expected_urls),
-                      "received_markers": len(expected_urls & received),
+                      "received_markers": len(expected_urls) - len(unsatisfied),
                       "missing_markers": missing[:500], "missing_count": len(missing),
+                      "resent_inputs": sum(1 for urls in alternates.values() if urls),
+                      "resends": sum(len(urls) for urls in alternates.values()),
                       "elapsed_seconds": round(window_end - started, 3),
                       "complete_before_stop": complete_before_stop,
                       "tail_broken": bool(self.tail_broken), "tail_pending": bool(self.tail_pending),
@@ -851,11 +861,36 @@ class Hub:
                 return
             time.sleep(0.05)
 
+    def confirm_receipt(self, url, resend, *, attempts=2):
+        """Pace on this request's receipt; resend the identical request if tail dropped it.
+
+        wrangler tail loses receipts at random even one request at a time (2026-12-01:
+        9 of 853 back to back, 1 of 853 paced; none late, no common request type). After
+        the wait, the identical bytes go out again under a new marker, at most `attempts`
+        times. seal_tail then requires a receipt of the original or of one resend: every
+        rejected input still needs a completed invocation seen in the tail, and the whole
+        tail is still scanned for the samples. Resends are counted in the diagnostics.
+        """
+        if not hasattr(self, "receipt_alternates"):
+            self.receipt_alternates = {}
+        alternates = self.receipt_alternates.setdefault(url, set())
+        self.pace_receipt(url)
+        for _ in range(attempts):
+            if (self.tail_broken or self.tail is None or self.tail.poll() is not None
+                    or not self.missing_receipts({url}, self.tail_received())):
+                return
+            index = 100000 + sum(len(urls) for urls in self.receipt_alternates.values())
+            path = "/mcp?verify=" + self.run_id + "-" + str(index)
+            alternates.add(self.origin + path)
+            resend(path)
+            self.pace_receipt(self.origin + path)
+
     def seal_tail(self, expected_urls, samples, *, timeout=120):
-        """One completed invocation receipt per marked request, then drain and join.
+        """One completed invocation receipt per marked input, then drain and join.
 
         An end marker alone is not a delivery barrier. Each sample request has its
         own safe URL marker; its completed tail event includes that invocation's logs.
+        A receipt of an identical resend (confirm_receipt) stands in for a dropped one.
         """
         started = time.monotonic()
         deadline = started + timeout
@@ -863,7 +898,7 @@ class Hub:
         while time.monotonic() < deadline:
             if self.tail_broken or self.tail is None or self.tail.poll() is not None:
                 break
-            if expected_urls <= self.tail_received():
+            if not self.missing_receipts(expected_urls, self.tail_received()):
                 complete = True
                 break
             time.sleep(0.05)
@@ -873,7 +908,8 @@ class Hub:
         # so an observed leak is a failure, never hidden behind a missing-receipt block.
         self.tail_snapshot = json.dumps(self.tail_events, ensure_ascii=False)
         require(not any(sample in self.tail_snapshot for sample in samples), "secret-leaked-tail")
-        if self.tail_broken or self.tail_pending or not complete:
+        resent = any(getattr(self, "receipt_alternates", {}).values())
+        if self.tail_broken or self.tail_pending or not complete or resent:
             self.write_tail_diagnostics(expected_urls, samples, started=started,
                                         window_end=window_end, complete_before_stop=complete)
         if self.tail_broken:
@@ -1439,6 +1475,7 @@ class Hub:
         self.tail_barrier(start_marker, "control", "tail-control-unavailable")
         expected_urls = {self.origin + "/healthz?verify=" + marker
                          for marker in (start_marker, end_marker)}
+        self.receipt_alternates = {}
         tools = {
             "submit_lesson": {**self.note(), "note_id": "failure/verify-secret",
                               "expected_revision": "sha256:" + "0" * 64},
@@ -1479,7 +1516,8 @@ class Hub:
                     path = "/mcp?verify=" + self.run_id + "-" + str(len(expected_urls))
                     expected_urls.add(self.origin + path)
                     check_rejected_response(self, raw, sample, path=path)
-                    self.pace_receipt(self.origin + path)
+                    self.confirm_receipt(self.origin + path, lambda again, raw=raw, sample=sample:
+                                         check_rejected_response(self, raw, sample, path=again))
         require(tuple(self.count(table, source_where) for table in ("intake", "events")) == source_before,
                 "rejected-request-persisted")
         self.dynamic_tokens["negative"] = self.issue_token()

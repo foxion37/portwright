@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.7] - 2026-12-01
+
+### Changed
+- Hub verifier (SECRETS): `wrangler tail` drops receipts at random even when samples are paced (one paced run lost 1 of 853). A sample whose receipt has not arrived after 10 s is now sent again, byte for byte, under a new marker (at most twice). The tail window passes when every rejected input has a receipt for the original request or for one resend, so the standard is now "every input seen at least once" rather than "every request seen". The whole tail is still scanned for the samples, and resends are counted in `<run_id>.tail-diagnostics.json`, which is now also written when a sealed window needed a resend.
+
 ## [4.4.6] - 2026-12-01
 
 ### Fixed

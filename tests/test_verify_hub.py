@@ -1594,6 +1594,32 @@ for await (const line of createInterface({input:process.stdin})) {
             with self.assertRaisesRegex(self.module.Blocked, "tail-receipts-missing"):
                 runner.seal_tail({url}, [], timeout=0.01)
 
+    def test_resent_receipt_stands_in_for_a_dropped_one_only_when_seen(self):
+        for delivered in (True, False):
+            with tempfile.TemporaryDirectory() as tmp:
+                runner = self._fake_tail_runner(Path(tmp))
+                runner.pace_receipt = lambda url, timeout=10: None
+                runner.receipt_alternates = {}
+                dropped = runner.origin + "/mcp?verify=" + runner.run_id + "-2"
+                sent = []
+                def resend(path):
+                    sent.append(path)
+                    if delivered:
+                        runner.tail_events.append({"outcome": "ok", "event": {"request": {
+                            "url": runner.origin + path}}})
+                runner.confirm_receipt(dropped, resend)
+                self.assertEqual(len(sent), 1 if delivered else 2)
+                self.assertEqual(len(set(sent)), len(sent))
+                self.assertNotIn(dropped, {runner.origin + path for path in sent})
+                if delivered:
+                    runner.seal_tail({dropped}, [], timeout=0.05)
+                else:
+                    with self.assertRaisesRegex(self.module.Blocked, "tail-receipts-missing"):
+                        runner.seal_tail({dropped}, [], timeout=0.05)
+                record = json.loads((Path(tmp) / (runner.run_id + ".tail-diagnostics.json")).read_text())
+                self.assertEqual((record["resent_inputs"], record["resends"], record["missing_count"]),
+                                 (1, len(sent), 0 if delivered else 1))
+
     def test_overlap_requires_two_live_runs_and_pending_work(self):
         module = self.module
         def run(identifier, status="queued", conclusion=None):
