@@ -837,6 +837,20 @@ class Hub:
         except Exception:  # diagnostics are best-effort: never change the verdict
             pass
 
+    def pace_receipt(self, url, timeout=10):
+        """Hold the next sample until this one's tail receipt arrives.
+
+        Back-to-back requests push wrangler tail into sampling, which drops receipts for
+        good (a 2026-12-01 run lost 9 of 853, none late). This only paces the sender: a
+        receipt still missing after the wait is judged by seal_tail, never excused here.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if (url in self.tail_received() or self.tail_broken or self.tail is None
+                    or self.tail.poll() is not None):
+                return
+            time.sleep(0.05)
+
     def seal_tail(self, expected_urls, samples, *, timeout=120):
         """One completed invocation receipt per marked request, then drain and join.
 
@@ -1465,6 +1479,7 @@ class Hub:
                     path = "/mcp?verify=" + self.run_id + "-" + str(len(expected_urls))
                     expected_urls.add(self.origin + path)
                     check_rejected_response(self, raw, sample, path=path)
+                    self.pace_receipt(self.origin + path)
         require(tuple(self.count(table, source_where) for table in ("intake", "events")) == source_before,
                 "rejected-request-persisted")
         self.dynamic_tokens["negative"] = self.issue_token()

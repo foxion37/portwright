@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.6] - 2026-12-01
+
+### Fixed
+- Hub verifier (SECRETS): each rejected sample now waits (up to 10 s) for its own tail receipt before the next one is sent. Sent back to back, the samples pushed `wrangler tail` into sampling mode, which drops receipts permanently (one run lost 9 of 853). Passing still requires every receipt; only the send rate changed.
+
 ## [4.4.5] - 2026-12-01
 
 ### Changed
