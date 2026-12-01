@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.10] - 2026-12-02
+
+### Changed
+- Hub verifier: a dispatched commons workflow run may now wait up to 15 minutes (was 5) to finish. The commons runner is shared and runs one job at a time, so jobs from other repositories queued ahead of it and the verifier gave up mid-run. Verdicts and other limits are unchanged.
+
 ## [4.4.9] - 2026-12-02
 
 ### Changed

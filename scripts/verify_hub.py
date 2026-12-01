@@ -43,6 +43,9 @@ TOKENS = {"read": "HUB_TEST_READ_TOKEN", "a": "HUB_TEST_SUBMIT_A_TOKEN",
 EVIDENCE = ("HUB_VERIFY_CLOUDFLARE_TOKEN", "HUB_VERIFY_GITHUB_TOKEN",
             "HUB_VERIFY_ACCOUNT_ID", "HUB_VERIFY_COMMONS")
 POLL_SECONDS = 5
+# The commons runner is shared and runs one job at a time; jobs from other repositories
+# have held a dispatched run in the queue for more than 5 minutes (2026-12-01).
+WORKFLOW_WAIT_SECONDS = 900
 TAIL_URL = "verify"
 PERSONAL_URI_PREFIX = "skill://portwright/personal/"
 
@@ -481,7 +484,7 @@ class Hub:
 
     def await_workflows(self, previous, count=1, *, run_ids=None):
         """Await the observed runs, not a different run that happened to finish first."""
-        deadline = time.monotonic() + 300
+        deadline = time.monotonic() + WORKFLOW_WAIT_SECONDS
         while time.monotonic() < deadline:
             runs = self.workflow_runs(previous)
             if run_ids is not None:
