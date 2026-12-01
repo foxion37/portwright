@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.3] - 2026-12-01
+
+### Fixed
+- `sessions commit --push` no longer leaves `main` diverged when another host pushed its session commit first. When every local-only commit touches only `_sessions/`, it rebases them in a scratch worktree, moves the branch with `git reset --keep` (unstaged `_sessions/` ledger appends are kept byte for byte) and pushes the exact commit, retrying up to three pushes and never forcing. Staged changes or dirty tracked files outside `_sessions/`, a branch that changes mid-run, or another run taking over the lock skip the push with a fixed message and change nothing. The run lock now carries a token, is refreshed on every attempt and is released only by its owner.
+- The public-export identifier gate now also refuses the owner's machine hostnames, and the test fixtures that carried them use neutral names.
+
 ## [4.4.2] - 2026-12-01
 
 ### Fixed

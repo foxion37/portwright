@@ -20,8 +20,8 @@ from portwright.config import CONFIG_FILE, load_config, resolve_host  # noqa: E4
 CONFIG = {
     "version": 1,
     "hosts": {
-        "mini": {"clients": ["oh-my-pi", "claude-code"], "hostnames": ["q-mini"]},
-        "laptop": {"clients": ["oh-my-pi"], "hostnames": ["q-book"]},
+        "mini": {"clients": ["oh-my-pi", "claude-code"], "hostnames": ["studio-mini"]},
+        "laptop": {"clients": ["oh-my-pi"], "hostnames": ["studio-laptop"]},
     },
 }
 
@@ -58,7 +58,7 @@ class ConfigTest(Base):
         self.write(CONFIG)
         config = load_config(self.home)
         self.assertEqual(config.hosts["mini"].clients, ("oh-my-pi", "claude-code"))
-        self.assertEqual(config.hosts["mini"].hostnames, ("q-mini",))
+        self.assertEqual(config.hosts["mini"].hostnames, ("studio-mini",))
 
     def test_malformed_and_unknown_client_errors(self) -> None:
         cases = {
@@ -79,9 +79,9 @@ class ConfigTest(Base):
     def test_host_resolution_precedence(self) -> None:
         self.write(CONFIG)
         config = load_config(self.home)
-        with mock.patch("socket.gethostname", return_value="Q-Mini.local"):
+        with mock.patch("socket.gethostname", return_value="Studio-Mini.local"):
             self.assertEqual(resolve_host(config), "mini")
-            self.assertEqual(resolve_host(None), "q-mini")
+            self.assertEqual(resolve_host(None), "studio-mini")
             with mock.patch.dict(os.environ, {"PORTWRIGHT_HOST": "Laptop"}):
                 self.assertEqual(resolve_host(config), "laptop")
         with mock.patch("socket.gethostname", return_value="Strange_Box.lan"):

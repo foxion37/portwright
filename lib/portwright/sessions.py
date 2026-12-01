@@ -27,7 +27,9 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -646,6 +648,11 @@ def render_show(summary: SessionSummary) -> str:
 
 LOCK_FILE = "sessions-commit.lock"
 LOCK_STALE_SECONDS = 600
+PUSH_ATTEMPTS = 3
+# `git push --porcelain` rejection reasons that mean another push got there first.
+UPSTREAM_MOVED = ("(fetch first)", "(non-fast-forward)", "cannot lock ref", "incorrect old value")
+LOCK_LOST = "push skipped: another sessions commit took over the lock; nothing was changed"
+BRANCH_CHANGED = "push skipped: the branch changed during the rebase; nothing was changed"
 IN_PROGRESS = {
     "rebase-merge": "rebase in progress",
     "rebase-apply": "rebase in progress",
@@ -697,8 +704,38 @@ def _rebase_running(home: Path) -> bool:
     return bool(git_dir and any((git_dir / name).exists() for name in ("rebase-merge", "rebase-apply")))
 
 
-def _acquire_lock(home: Path) -> Path | None:
-    """Exclusive lock for the whole commit/push; a lock older than LOCK_STALE_SECONDS is a crashed run."""
+@dataclass(frozen=True)
+class _Lock:
+    """The held commit lock. `token` is written into the file, so a lock taken over as stale is never touched."""
+    path: Path
+    token: str
+
+    def _ours(self) -> bool:
+        try:
+            return self.path.read_text(encoding="utf-8") == self.token
+        except (OSError, UnicodeError):
+            return False
+
+    def refresh(self) -> bool:
+        """Restart the staleness clock; False when the lock is no longer ours."""
+        if not self._ours():
+            return False
+        try:
+            os.utime(self.path)
+        except OSError:
+            return False
+        return True
+
+    def release(self) -> None:
+        if self._ours():
+            try:
+                self.path.unlink()
+            except OSError:
+                pass
+
+
+def _acquire_lock(home: Path) -> _Lock | None:
+    """Exclusive lock for the whole commit/push; one not refreshed for LOCK_STALE_SECONDS is a crashed run."""
     path = home / "_local" / LOCK_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     for _ in range(2):
@@ -716,9 +753,10 @@ def _acquire_lock(home: Path) -> Path | None:
             except OSError:
                 return None
             continue
-        with os.fdopen(descriptor, "w") as handle:
-            handle.write(f"{os.getpid()}\n")
-        return path
+        token = f"{os.getpid()} {secrets.token_hex(8)}\n"
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(token)
+        return _Lock(path, token)
     return None
 
 
@@ -735,7 +773,7 @@ def commit_sessions(home: Path, *, push: bool = False) -> CommitResult:
         return CommitResult(True, ("skipped: content home is the Portwright code checkout; set --home/PORTWRIGHT_HOME "
                                    "to a separate git repo to sync sessions",))
     lines: list[str] = []
-    lock: Path | None = None
+    lock: _Lock | None = None
     try:
         top = _git(home, "rev-parse", "--show-toplevel")
         if top.returncode != 0 or Path(top.stdout.strip()).resolve() != home:
@@ -769,7 +807,7 @@ def commit_sessions(home: Path, *, push: bool = False) -> CommitResult:
         else:
             lines.append(f"no {SESSIONS_DIR}/ directory yet")
         if push:
-            pushed = _push(home)
+            pushed = _push(home, lock.refresh)
             lines.extend(pushed.lines)
             if not pushed.ok:
                 return CommitResult(False, tuple(lines))
@@ -779,10 +817,7 @@ def commit_sessions(home: Path, *, push: bool = False) -> CommitResult:
         return CommitResult(False, (*lines, f"git unavailable: {error}"))
     finally:
         if lock is not None:
-            try:
-                lock.unlink()
-            except OSError:
-                pass
+            lock.release()
     return CommitResult(True, tuple(lines))
 
 
@@ -792,14 +827,14 @@ def _rev_count(home: Path, *args: str) -> int | None:
     return int(text) if done.returncode == 0 and text.isdigit() else None
 
 
-def _unpushed_blocker(home: Path, upstream: str) -> str | None:
-    """Why the commits ahead of `upstream` may not be pushed; None when each is linear and touches only ``_sessions/``."""
-    merges = _rev_count(home, "--merges", f"{upstream}..HEAD")
+def _unpushed_blocker(home: Path, upstream: str, commit: str) -> str | None:
+    """Why `upstream`..`commit` may not be pushed; None when each commit is linear and touches only ``_sessions/``."""
+    merges = _rev_count(home, "--merges", f"{upstream}..{commit}")
     if merges is None:
         return "could not inspect the unpushed commits"
     if merges:
         return "unpushed merge commits"
-    touched = _git(home, "log", "--format=", "--name-only", "--no-renames", "-z", f"{upstream}..HEAD")
+    touched = _git(home, "log", "--format=", "--name-only", "--no-renames", "-z", f"{upstream}..{commit}")
     if touched.returncode != 0:
         return "could not inspect the unpushed commits"
     outside = [path.strip() for path in touched.stdout.split("\0")
@@ -809,12 +844,86 @@ def _unpushed_blocker(home: Path, upstream: str) -> str | None:
     return None
 
 
-def _push(home: Path) -> CommitResult:
+def _blocking_paths(home: Path) -> list[str] | None:
+    """Tracked paths a branch move must not run over: anything staged (``reset --keep`` would drop it) and
+    unstaged changes outside ``_sessions/``. Untracked files never count. None when git cannot tell."""
+    paths: list[str] = []
+    for scope, tolerated in ((("--cached",), None), ((), f"{SESSIONS_DIR}/")):
+        done = _git(home, "diff", *scope, "--name-only", "--no-renames", "-z")
+        if done.returncode != 0:
+            return None
+        paths.extend(path for path in done.stdout.split("\0")
+                     if path and not (tolerated and path.startswith(tolerated)))
+    return paths
+
+
+def _local_changes(path: str) -> str:
+    return f"push skipped: local changes (tracked files have uncommitted changes, e.g. {path})"
+
+
+def _drop_worktree(home: Path, tree: Path) -> None:
+    """Best-effort removal of the scratch worktree and its registration; never replaces the caller's error."""
+    def attempt(*args: str) -> None:
+        try:
+            _git(home, "worktree", *args)
+        except (subprocess.SubprocessError, OSError):
+            pass
+
+    remove = ("remove", "--force", "--force", str(tree))  # twice: a ``worktree add`` killed midway leaves it locked
+    attempt(*remove)
+    shutil.rmtree(tree.parent, ignore_errors=True)
+    attempt(*remove)  # a half-made checkout is only removable once its directory is gone; prune skips locked ones
+    attempt("prune")
+
+
+def _rebase(home: Path, branch: str, start: str, upstream: str,
+            keep_lock: Callable[[], bool]) -> tuple[str, str | None]:
+    """Move `branch` from `start` onto `upstream` with its unpushed commits replayed.
+
+    Returns ``(new commit, None)``, or ``("", reason)`` with the branch untouched. The rebase runs in a
+    throwaway worktree, so the content home is never left mid-rebase and nothing is stashed.
+    ``reset --keep`` then rewrites only files the move changes (a ledger a live session is appending to
+    stays untouched) and refuses if one of those has local changes. It runs only while this run still
+    holds the lock and `branch` is still checked out at `start`.
+    """
+    failed = f"push skipped: rebase onto {upstream} failed and was aborted"
+    tree = Path(tempfile.mkdtemp(prefix="portwright-rebase-")).resolve() / "tree"
+    try:
+        added = _git(home, "worktree", "add", "-q", "--detach", str(tree), start, timeout=180)
+        if added.returncode != 0:
+            return "", "push skipped: could not create a worktree to rebase in"
+        rebased = _git(tree, "-c", "rebase.updateRefs=false", "rebase", "--no-autostash", upstream, timeout=180)
+        if rebased.returncode != 0:
+            return "", failed
+        target = _git(tree, "rev-parse", "--verify", "-q", "HEAD").stdout.strip()
+    finally:
+        _drop_worktree(home, tree)
+    if not target:
+        return "", failed
+    if not keep_lock():
+        return "", LOCK_LOST
+    blocking = _blocking_paths(home)
+    if blocking is None:
+        return "", "push failed: could not inspect local changes"
+    if blocking:
+        return "", _local_changes(blocking[0])
+    current = _git(home, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
+    if current != branch or _git(home, "rev-parse", "--verify", "-q", "HEAD").stdout.strip() != start:
+        return "", BRANCH_CHANGED
+    if _git(home, "reset", "-q", "--keep", target, timeout=180).returncode != 0:
+        return "", f"push skipped: local changes block the move onto {upstream}; nothing was changed"
+    return target, None
+
+
+def _push(home: Path, keep_lock: Callable[[], bool] = lambda: True) -> CommitResult:
     """Push the current branch to its upstream. Never merges, never forces, never leaves a rebase half done.
 
-    Only commits that touch ``_sessions/`` alone are ever pushed. When upstream moved (another host
-    synced sessions) they are rebased onto it first, and only while no tracked file is modified or
-    staged; a failed or timed-out rebase is aborted and nothing is pushed.
+    Only commits that touch ``_sessions/`` alone are ever pushed: the branch's commit is read once and
+    exactly that commit (or its rebased copy) is checked and pushed, so one landing mid-run stays local.
+    When upstream moved (another host synced sessions), before the push or in between fetch and push,
+    it is rebased and pushed again, at most ``PUSH_ATTEMPTS`` pushes in all. Unstaged changes under
+    ``_sessions/`` are kept in place; any staged path, or a modified tracked file elsewhere, skips the
+    rebase and the push. `keep_lock` refreshes the commit lock and says whether it is still held.
     """
     branch = _git(home, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
     if not branch:
@@ -823,45 +932,49 @@ def _push(home: Path) -> CommitResult:
     merge = _git(home, "config", "--get", f"branch.{branch}.merge").stdout.strip()
     if not remote or not merge or remote == ".":
         return CommitResult(True, (f"push skipped: branch {branch} has no upstream",))
-    fetched = _git(home, "fetch", remote, timeout=180)
-    if fetched.returncode != 0:
-        return _problem("git fetch", fetched)
-    resolved = _git(home, "rev-parse", "--symbolic-full-name", "@{upstream}")
-    upstream = resolved.stdout.strip() if resolved.returncode == 0 else ""
-    if not upstream:
-        return CommitResult(True, ("push skipped: upstream branch not found on the remote (push it once by hand)",))
-    ahead = _rev_count(home, f"{upstream}..HEAD")
-    behind = _rev_count(home, f"HEAD..{upstream}")
-    if ahead is None or behind is None:
-        return CommitResult(True, ("push skipped: could not compare with upstream",))
-    if ahead == 0:
-        return CommitResult(True, ("nothing to push" + (f" (upstream is {behind} commit(s) ahead)" if behind else ""),))
-    blocker = _unpushed_blocker(home, upstream)
-    if blocker:
-        return CommitResult(True, (f"push skipped: {blocker}",))
+    commit = _git(home, "rev-parse", "--verify", "-q", f"refs/heads/{branch}").stdout.strip()
+    if not commit:
+        return CommitResult(True, (f"push skipped: branch {branch} has no commits",))
     lines: list[str] = []
-    if behind:
-        if _rebase_running(home):
-            return CommitResult(True, ("push skipped: rebase in progress",))
-        status = _git(home, "status", "--porcelain", "--untracked-files=no")
-        if status.returncode != 0 or status.stdout.strip():
-            return CommitResult(True, ("push skipped: tracked files have uncommitted changes",))
-        rebased_ok = False
-        try:
-            rebased = _git(home, "rebase", upstream, timeout=180)
-            rebased_ok = rebased.returncode == 0
-        finally:
-            if not rebased_ok and _rebase_running(home):  # none ran before this call: ours, so abort it
-                try:
-                    _git(home, "rebase", "--abort")
-                except (subprocess.SubprocessError, OSError):
-                    pass
-        if not rebased_ok:
-            detail = (rebased.stderr or rebased.stdout).strip().splitlines()
-            return CommitResult(False, (f"push skipped: rebase onto {upstream} failed and was aborted"
-                                        + (f": {detail[-1]}" if detail else ""),))
-        lines.append(f"rebased {ahead} session commit(s) onto {upstream}")
-    done = _git(home, "push", remote, f"HEAD:{merge}", timeout=180)
-    if done.returncode != 0:
-        return CommitResult(False, (*lines, *_problem("git push", done).lines))
-    return CommitResult(True, (*lines, f"pushed {branch} to {remote}"))
+
+    def result(ok: bool, *more: str) -> CommitResult:
+        return CommitResult(ok, (*lines, *more))
+
+    for _ in range(PUSH_ATTEMPTS):
+        if not keep_lock():
+            return result(False, LOCK_LOST)
+        fetched = _git(home, "fetch", remote, timeout=180)
+        if fetched.returncode != 0:
+            return result(False, *_problem("git fetch", fetched).lines)
+        resolved = _git(home, "rev-parse", "--symbolic-full-name", f"{branch}@{{upstream}}")
+        upstream = resolved.stdout.strip() if resolved.returncode == 0 else ""
+        if not upstream:
+            return result(True, "push skipped: upstream branch not found on the remote (push it once by hand)")
+        ahead = _rev_count(home, f"{upstream}..{commit}")
+        behind = _rev_count(home, f"{commit}..{upstream}")
+        if ahead is None or behind is None:
+            return result(True, "push skipped: could not compare with upstream")
+        if ahead == 0:
+            return result(True, "nothing to push" + (f" (upstream is {behind} commit(s) ahead)" if behind else ""))
+        blocker = _unpushed_blocker(home, upstream, commit)
+        if blocker:
+            return result(True, f"push skipped: {blocker}")
+        if behind:
+            if _rebase_running(home):
+                return result(True, "push skipped: rebase in progress")
+            blocking = _blocking_paths(home)
+            if blocking is None:
+                return result(False, "push failed: could not inspect local changes")
+            if blocking:
+                return result(True, _local_changes(blocking[0]))
+            commit, failure = _rebase(home, branch, commit, upstream, keep_lock)
+            if failure:
+                return result(False, failure)
+            lines.append(f"rebased {ahead} session commit(s) onto {upstream}")
+        done = _git(home, "push", "--porcelain", remote, f"{commit}:{merge}", timeout=180)
+        if done.returncode == 0:
+            return result(True, f"pushed {branch} to {remote}")
+        if not any(marker in done.stdout for marker in UPSTREAM_MOVED):
+            return result(False, *_problem("git push", done).lines)
+        lines.append("push rejected: upstream moved")
+    return result(False, f"push failed: upstream still moving after {PUSH_ATTEMPTS} attempts")

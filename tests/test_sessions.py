@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
@@ -543,10 +544,60 @@ class SessionsPushTests(SessionTestCase):
         (self.b / "notes.txt").write_text("work in progress\n", encoding="utf-8")
         code, out = self.commit_push(self.b, "host-b")
         self.assertEqual(code, 0, out)
-        self.assertIn("push skipped: tracked files have uncommitted changes", out)
+        self.assertIn("push skipped: local changes (tracked files have uncommitted changes, e.g. notes.txt)", out)
         self.assertEqual(self.remote_head(), pushed)
         self.assertEqual(git(self.b, "log", "-1", "--format=%s").strip(), "chore(sessions): host-b sessions " + TODAY)
         self.assertEqual((self.b / "notes.txt").read_text(encoding="utf-8"), "work in progress\n")
+        self.assert_untouched(self.b)
+
+    def push_while_appending(self, relative: str) -> tuple[int, str, bytes]:
+        """B pushes behind upstream while a live session keeps appending to the tracked file `relative`."""
+        real, ledger = sessions_module._git, self.b / relative
+
+        def appending(home: Path, *args: str, **kwargs: object):
+            if args[0] == "fetch" or "rebase" in args:
+                with ledger.open("ab") as handle:
+                    handle.write(f'{{"during": "{args[0]}"}}\n'.encode())
+            return real(home, *args, **kwargs)
+
+        with mock.patch.object(sessions_module, "_git", appending):
+            code, out = self.commit_push(self.b, "host-b")
+        return code, out, ledger.read_bytes()
+
+    def test_a_session_ledger_being_appended_does_not_block_the_rebase_and_is_preserved(self) -> None:
+        self.record(self.a, "host-a")
+        self.assertEqual(self.commit_push(self.a, "host-a")[0], 0)
+        self.record(self.b, "host-b")
+        (session,) = session_dirs(self.b)
+        relative = (session / "ledger.jsonl").relative_to(self.b).as_posix()
+        committed = (self.b / relative).read_bytes()
+        (self.b / "untracked.txt").write_text("scratch\n", encoding="utf-8")
+        code, out, content = self.push_while_appending(relative)
+        self.assertEqual(code, 0, out)
+        self.assertIn("rebased 1 session commit(s)", out)
+        self.assertIn("pushed main to origin", out)
+        self.assertEqual(content, committed + b'{"during": "fetch"}\n{"during": "-c"}\n')
+        self.assertEqual(self.remote_head(), git(self.b, "rev-parse", "HEAD").strip())
+        self.assertEqual(git(self.b, "show", f"HEAD:{relative}").encode(), committed)
+        self.assertEqual(len(git(self.b, "worktree", "list").splitlines()), 1)
+        self.assert_untouched(self.b)
+
+    def test_a_local_change_to_a_file_upstream_also_changed_leaves_everything_as_it_was(self) -> None:
+        shared = "_sessions/legacy/shared.jsonl"
+        (self.a / shared).parent.mkdir(parents=True)
+        (self.a / shared).write_text("one\n", encoding="utf-8")
+        self.assertEqual(self.commit_push(self.a, "host-a")[0], 0)
+        git(self.b, "pull", "-q")
+        (self.a / shared).write_text("one\ntwo\n", encoding="utf-8")
+        self.assertEqual(self.commit_push(self.a, "host-a")[0], 0)
+        pushed = self.remote_head()
+        self.record(self.b, "host-b")
+        code, out, content = self.push_while_appending(shared)
+        self.assertEqual(code, 1, out)
+        self.assertIn("local changes block the move onto refs/remotes/origin/main; nothing was changed", out)
+        self.assertEqual(content, b'one\n{"during": "fetch"}\n{"during": "-c"}\n')
+        self.assertEqual(self.remote_head(), pushed)
+        self.assertEqual(git(self.b, "log", "-1", "--format=%s").strip(), "chore(sessions): host-b sessions " + TODAY)
         self.assert_untouched(self.b)
 
     def test_a_failed_rebase_is_aborted_and_nothing_is_pushed(self) -> None:
@@ -561,8 +612,222 @@ class SessionsPushTests(SessionTestCase):
         self.assertIn("push skipped: rebase onto refs/remotes/origin/main failed and was aborted", out)
         self.assertEqual(self.remote_head(), pushed)
         self.assertEqual(git(self.b, "rev-list", "--count", "HEAD").strip(), "2")
+        self.assertEqual(git(self.b, "log", "-1", "--format=%s").strip(), "chore(sessions): host-b sessions " + TODAY)
+        self.assertEqual(git(self.b, "symbolic-ref", "--short", "HEAD").strip(), "main")
         self.assertEqual(git(self.b, "status", "--porcelain").strip(), "")
+        self.assert_one_worktree(self.b)
         self.assert_untouched(self.b)
+
+    def assert_one_worktree(self, clone: Path) -> None:
+        self.assertEqual(len(git(clone, "worktree", "list").splitlines()), 1)
+        registrations = clone / ".git" / "worktrees"
+        self.assertEqual(list(registrations.iterdir()) if registrations.exists() else [], [])
+
+    def behind(self) -> str:
+        """B has a session record to push while origin already holds A's; returns the origin commit."""
+        self.record(self.a, "host-a")
+        self.assertEqual(self.commit_push(self.a, "host-a")[0], 0)
+        self.record(self.b, "host-b")
+        return self.remote_head()
+
+    def push_with_event(self, subcommand: str, event: Callable[[], None]) -> tuple[int, str]:
+        """Run B's commit and push, calling `event` just before B's first git call naming `subcommand`."""
+        real, fired = sessions_module._git, []
+
+        def wrapped(home: Path, *args: str, **kwargs: object):
+            if subcommand in args and not fired:
+                fired.append(args)
+                event()
+            return real(home, *args, **kwargs)
+
+        with mock.patch.object(sessions_module, "_git", wrapped):
+            code, out = self.commit_push(self.b, "host-b")
+        self.assertTrue(fired, out)
+        return code, out
+
+    def session_ledger(self, clone: Path, host: str) -> Path:
+        (ledger,) = (clone / "_sessions").glob(f"*/{host}_*/ledger.jsonl")
+        return ledger
+
+    def stage_ledger_edit(self) -> None:
+        ledger = self.session_ledger(self.b, "host-b")
+        with ledger.open("ab") as handle:
+            handle.write(b'{"staged": true}\n')
+        git(self.b, "add", str(ledger))
+
+    def test_a_staged_session_change_blocks_the_rebase_and_stays_staged(self) -> None:
+        pushed = self.behind()
+        code, out = self.push_with_event("fetch", self.stage_ledger_edit)
+        self.assertEqual(code, 0, out)
+        self.assertIn("push skipped: local changes (tracked files have uncommitted changes, e.g. _sessions/", out)
+        self.assertIn('{"staged": true}', git(self.b, "diff", "--cached"))
+        self.assertEqual(self.remote_head(), pushed)
+
+    def test_a_change_staged_during_the_rebase_is_not_dropped(self) -> None:
+        pushed = self.behind()
+        code, out = self.push_with_event("rebase", self.stage_ledger_edit)
+        self.assertEqual(code, 1, out)
+        self.assertIn("push skipped: local changes", out)
+        self.assertIn('{"staged": true}', git(self.b, "diff", "--cached"))
+        self.assertEqual(self.remote_head(), pushed)
+        self.assert_one_worktree(self.b)
+
+    def test_a_commit_landing_during_the_rebase_stops_the_branch_move(self) -> None:
+        pushed = self.behind()
+        code, out = self.push_with_event("rebase", lambda: git(self.b, "commit", "-q", "--allow-empty", "-m", "mid-run"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("push skipped: the branch changed during the rebase; nothing was changed", out)
+        self.assertEqual(git(self.b, "log", "-1", "--format=%s").strip(), "mid-run")
+        self.assertEqual(self.remote_head(), pushed)
+
+    def test_switching_branches_during_the_rebase_moves_neither_branch(self) -> None:
+        pushed = self.behind()
+        code, out = self.push_with_event("rebase", lambda: git(self.b, "checkout", "-q", "-b", "other"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("push skipped: the branch changed during the rebase", out)
+        self.assertEqual(git(self.b, "rev-parse", "main"), git(self.b, "rev-parse", "other"))
+        self.assertEqual(git(self.b, "log", "-1", "--format=%s", "main").strip(),
+                         "chore(sessions): host-b sessions " + TODAY)
+        self.assertEqual(self.remote_head(), pushed)
+
+    def test_a_commit_landing_mid_run_is_never_pushed(self) -> None:
+        self.record(self.b, "host-b")
+
+        def commit_notes() -> None:
+            (self.b / "notes.txt").write_text("mid-run\n", encoding="utf-8")
+            git(self.b, "commit", "-qm", "mid-run", "--", "notes.txt")
+
+        code, out = self.push_with_event("push", commit_notes)
+        self.assertEqual(code, 0, out)
+        self.assertIn("pushed main to origin", out)
+        self.assertEqual(self.remote_head(), git(self.b, "rev-parse", "HEAD~1").strip())
+
+    def assert_killed_worktree_add_is_cleaned_up(self, *, lose_git_link: bool) -> None:
+        pushed = self.behind()
+        real = sessions_module._git
+
+        def killed(home: Path, *args: str, **kwargs: object):
+            done = real(home, *args, **kwargs)
+            if args[:2] == ("worktree", "add"):
+                (registration,) = (self.b / ".git" / "worktrees").iterdir()
+                (registration / "locked").write_text("initializing\n", encoding="utf-8")
+                if lose_git_link:
+                    (Path(args[-2]) / ".git").unlink()
+                raise subprocess.TimeoutExpired("git", 1)
+            return done
+
+        with mock.patch.object(sessions_module, "_git", killed):
+            code, out = self.commit_push(self.b, "host-b")
+        self.assertEqual(code, 1, out)
+        self.assertIn("git timed out", out)
+        self.assertEqual(self.remote_head(), pushed)
+        self.assert_one_worktree(self.b)
+
+    def test_a_worktree_add_killed_midway_leaves_no_registration(self) -> None:
+        self.assert_killed_worktree_add_is_cleaned_up(lose_git_link=False)
+
+    def test_a_worktree_add_killed_before_its_git_link_leaves_no_registration(self) -> None:
+        self.assert_killed_worktree_add_is_cleaned_up(lose_git_link=True)
+
+    def test_a_cleanup_failure_does_not_mask_the_original_error(self) -> None:
+        self.behind()
+        real = sessions_module._git
+
+        def failing(home: Path, *args: str, **kwargs: object):
+            if "rebase" in args:
+                raise subprocess.TimeoutExpired("git", 1)
+            if args[:2] in (("worktree", "remove"), ("worktree", "prune")):
+                raise OSError("cleanup broke")
+            return real(home, *args, **kwargs)
+
+        with mock.patch.object(sessions_module, "_git", failing):
+            code, out = self.commit_push(self.b, "host-b")
+        self.assertEqual(code, 1, out)
+        self.assertIn("git timed out", out)
+        self.assertNotIn("cleanup broke", out)
+
+    def test_a_lock_taken_over_mid_run_stops_the_move_and_is_left_alone(self) -> None:
+        pushed = self.behind()
+        lock = self.b / "_local" / "sessions-commit.lock"
+        code, out = self.push_with_event("rebase", lambda: lock.write_text("other run\n", encoding="utf-8"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("push skipped: another sessions commit took over the lock; nothing was changed", out)
+        self.assertEqual(lock.read_text(encoding="utf-8"), "other run\n")
+        self.assertEqual(git(self.b, "log", "-1", "--format=%s").strip(), "chore(sessions): host-b sessions " + TODAY)
+        self.assertEqual(self.remote_head(), pushed)
+
+    def test_the_lock_is_refreshed_each_attempt_and_before_the_branch_moves(self) -> None:
+        self.behind()
+        lock = self.b / "_local" / "sessions-commit.lock"
+        real, ages = sessions_module._git, {}
+
+        def aging(home: Path, *args: str, **kwargs: object):
+            step = "rebase" if "rebase" in args else args[0]
+            if step in ("fetch", "reset"):
+                ages[step] = time.time() - lock.stat().st_mtime
+            if step in ("add", "rebase"):  # before the first attempt, and mid-attempt before the branch moves
+                os.utime(lock, (0, 0))
+            return real(home, *args, **kwargs)
+
+        with mock.patch.object(sessions_module, "_git", aging):
+            code, out = self.commit_push(self.b, "host-b")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(ages), ["fetch", "reset"])
+        self.assertLess(max(ages.values()), 60, ages)
+        self.assertFalse(lock.exists())
+
+    def push_racing(self, rivals: int) -> tuple[int, str]:
+        """B commits and pushes while A lands a new commit between B's fetch and each of its first `rivals` pushes."""
+        self.record(self.b, "host-b")
+        real, raced = sessions_module._git, []
+
+        def racing(home: Path, *args: str, **kwargs: object):
+            if home == self.b and args[0] == "push" and len(raced) < rivals:
+                raced.append(args)
+                rival = self.a / "_sessions" / "legacy" / "host-a" / f"{len(raced)}.jsonl"
+                rival.parent.mkdir(parents=True, exist_ok=True)
+                rival.write_text("{}\n", encoding="utf-8")
+                git(self.a, "pull", "-q", "--rebase")
+                git(self.a, "add", "_sessions")
+                git(self.a, "commit", "-qm", f"rival {len(raced)}")
+                git(self.a, "push", "-q")
+            return real(home, *args, **kwargs)
+
+        with mock.patch.object(sessions_module, "_git", racing):
+            return self.commit_push(self.b, "host-b")
+
+    def test_a_push_rejected_by_a_concurrent_push_is_rebased_and_retried(self) -> None:
+        code, out = self.push_racing(2)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("push rejected: upstream moved"), 2, out)
+        self.assertIn("pushed main to origin", out)
+        self.assertEqual(self.remote_head(), git(self.b, "rev-parse", "HEAD").strip())
+        self.assertEqual(git(self.remote, "log", "--merges", "--format=%h", "main").strip(), "")
+        subjects = git(self.remote, "log", "--format=%s", "main")
+        for subject in ("rival 1", "rival 2", "chore(sessions): host-b sessions " + TODAY):
+            self.assertIn(subject, subjects)
+        self.assert_untouched(self.b)
+
+    def test_retries_are_bounded_when_upstream_keeps_moving(self) -> None:
+        code, out = self.push_racing(10)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.count("push rejected: upstream moved"), 3, out)
+        self.assertIn("push failed: upstream still moving after 3 attempts", out)
+        self.assertEqual(git(self.remote, "log", "-1", "--format=%s", "main").strip(), "rival 3")
+        self.assert_untouched(self.b)
+
+    def test_a_push_refused_for_another_reason_is_not_retried(self) -> None:
+        hook = self.remote / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        before = self.remote_head()
+        self.record(self.b, "host-b")
+        code, out = self.commit_push(self.b, "host-b")
+        self.assertEqual(code, 1, out)
+        self.assertIn("git push failed", out)
+        self.assertNotIn("push rejected", out)
+        self.assertEqual(self.remote_head(), before)
 
     def test_unpushed_non_session_commits_are_never_pushed_even_when_not_behind(self) -> None:
         (self.b / "notes.txt").write_text("local edit\n", encoding="utf-8")
@@ -574,31 +839,27 @@ class SessionsPushTests(SessionTestCase):
         self.assertIn("push skipped: unpushed commits outside _sessions/", out)
         self.assertEqual(self.remote_head(), before)
 
-    def test_a_timed_out_rebase_is_aborted_and_never_left_half_done(self) -> None:
+    def test_a_timed_out_rebase_leaves_the_content_home_as_it_was(self) -> None:
         self.record(self.a, "host-a")
         self.assertEqual(self.commit_push(self.a, "host-a")[0], 0)
         pushed = self.remote_head()
         self.record(self.b, "host-b")
-        real, calls = sessions_module._git, []
-        rebase_dir = self.b / ".git" / "rebase-merge"
+        real = sessions_module._git
 
         def timing_out(home: Path, *args: str, **kwargs: object):
-            calls.append(args)
-            if args[0] == "rebase" and "--abort" not in args:
-                rebase_dir.mkdir()  # what a killed rebase leaves behind
+            if "rebase" in args:
                 raise subprocess.TimeoutExpired("git", 1)
-            if args[:2] == ("rebase", "--abort"):
-                shutil.rmtree(rebase_dir)
-                return real(home, "status")
             return real(home, *args, **kwargs)
 
         with mock.patch.object(sessions_module, "_git", timing_out):
             code, out = self.commit_push(self.b, "host-b")
         self.assertEqual(code, 1, out)
         self.assertIn("git timed out", out)
-        self.assertIn(("rebase", "--abort"), calls)
-        self.assertFalse(rebase_dir.exists())
+        self.assertEqual(git(self.b, "log", "-1", "--format=%s").strip(), "chore(sessions): host-b sessions " + TODAY)
+        self.assertEqual(len(git(self.b, "worktree", "list").splitlines()), 1)
+        self.assertEqual(git(self.b, "status", "--porcelain").strip(), "")
         self.assertEqual(self.remote_head(), pushed)
+        self.assert_untouched(self.b)
 
     def test_an_existing_rebase_is_never_started_over_or_aborted(self) -> None:
         self.record(self.a, "host-a")
@@ -617,7 +878,7 @@ class SessionsPushTests(SessionTestCase):
         with mock.patch.object(sessions_module, "_git", recording):
             result = sessions_module._push(self.b)
         self.assertEqual(result.lines, ("push skipped: rebase in progress",))
-        self.assertFalse([call for call in calls if call[0] == "rebase"])
+        self.assertFalse([call for call in calls if "rebase" in call])
         self.assertTrue((self.b / ".git" / "rebase-merge").is_dir())
 
 
