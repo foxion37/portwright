@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Sequence
 
 from .contracts import PACKAGE_ROOT, resource_path
 
@@ -31,6 +32,106 @@ _TOML_KEY = rf"{_TOML_PART}(?:\s*\.\s*{_TOML_PART})*"
 _TOML_TABLE = re.compile(rf"^\[\[?\s*({_TOML_KEY})\s*\]\]?\s*(?:#.*)?$")
 _TOML_ASSIGN = re.compile(rf"^({_TOML_KEY})\s*=")
 _TOML_PART_RE = re.compile(_TOML_PART)
+_TOML_INT = re.compile(r"[+-]?(?:0|[1-9][0-9_]*)(?![0-9A-Za-z_.])")
+_TOML_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
+
+
+class _UnsupportedToml(Exception):
+    """A value shape the tomllib-free reader does not understand."""
+
+
+def _owned_table(parts: Sequence[str]) -> bool:
+    return len(parts) >= 2 and parts[0] == "mcp_servers" and parts[1] in MCP_SERVERS
+
+
+def _toml_skip(text: str, i: int, *, lines: bool) -> int:
+    """Skip blanks (and, inside arrays, newlines and comments)."""
+    while i < len(text):
+        char = text[i]
+        if char in " \t" or (lines and char in "\r\n"):
+            i += 1
+        elif lines and char == "#":
+            while i < len(text) and text[i] != "\n":
+                i += 1
+        else:
+            break
+    return i
+
+
+def _toml_value(text: str, i: int) -> tuple[object, int]:
+    """Parse a string, boolean, integer or array of those at text[i]; anything else is unsupported."""
+    i = _toml_skip(text, i, lines=False)
+    if i >= len(text):
+        raise _UnsupportedToml
+    char = text[i]
+    if char == '"':
+        if text.startswith('"""', i):
+            raise _UnsupportedToml
+        out: list[str] = []
+        i += 1
+        while True:
+            if i >= len(text) or text[i] in "\r\n":
+                raise _UnsupportedToml
+            char = text[i]
+            if char == '"':
+                return "".join(out), i + 1
+            if char != "\\":
+                out.append(char)
+                i += 1
+                continue
+            code = text[i + 1:i + 2]
+            if code in _TOML_ESCAPES:
+                out.append(_TOML_ESCAPES[code])
+                i += 2
+            elif code in ("u", "U"):
+                size = 4 if code == "u" else 8
+                digits = text[i + 2:i + 2 + size]
+                if len(digits) != size or not re.fullmatch("[0-9A-Fa-f]+", digits):
+                    raise _UnsupportedToml
+                try:
+                    out.append(chr(int(digits, 16)))
+                except ValueError as error:
+                    raise _UnsupportedToml from error
+                i += 2 + size
+            else:
+                raise _UnsupportedToml
+    if char == "'":
+        if text.startswith("'''", i):
+            raise _UnsupportedToml
+        close = text.find("'", i + 1)
+        if close < 0 or "\n" in text[i:close] or "\r" in text[i:close]:
+            raise _UnsupportedToml
+        return text[i + 1:close], close + 1
+    if char == "[":
+        items: list[object] = []
+        i += 1
+        while True:
+            i = _toml_skip(text, i, lines=True)
+            if text[i:i + 1] == "]":
+                return items, i + 1
+            value, i = _toml_value(text, i)
+            items.append(value)
+            i = _toml_skip(text, i, lines=True)
+            if text[i:i + 1] == ",":
+                i += 1
+            elif text[i:i + 1] != "]":
+                raise _UnsupportedToml
+    for word, value in (("true", True), ("false", False)):
+        if text.startswith(word, i) and not re.match("[0-9A-Za-z_.-]", text[i + len(word):i + len(word) + 1] or " "):
+            return value, i + len(word)
+    match = _TOML_INT.match(text, i)
+    if match:
+        return int(match.group().replace("_", "")), match.end()
+    raise _UnsupportedToml
+
+
+def _toml_line_value(text: str) -> object:
+    """Parse the value that starts `text` and require only blanks or a comment after it on its last line."""
+    value, i = _toml_value(text, 0)
+    i = _toml_skip(text, i, lines=False)
+    if i < len(text) and text[i] not in "#\r\n":
+        raise _UnsupportedToml
+    return value
 
 
 @dataclass(frozen=True)
@@ -53,6 +154,12 @@ class _TomlScan:
     start: int | None
     end: int | None
     outside: tuple[str, ...]
+    headers: tuple[tuple[int, tuple[str, ...], bool], ...] = ()  # (line, key parts, is [[array]]) outside the region
+    assigns: tuple[tuple[int, tuple[str, ...], tuple[str, ...], int], ...] = ()  # owned (line, table, key, value offset)
+    loose: frozenset[str] = frozenset()  # owned servers defined by dotted keys or inline tables, not by a header
+    inline: bool = False  # `mcp_servers = { ... }`
+    escaped: bool = False  # a quoted key with an escape the scanner cannot decode
+    first_fence: int | None = None  # first line that opens a multi-line string
 
     @property
     def region(self) -> list[str]:
@@ -462,7 +569,7 @@ class ClientManager:
                 return "missing"
             scan = self._scan_toml(path, self._read_raw(path) if path.is_file() else "")
             if scan.outside:
-                return "stale"
+                return "ok" if self._unmarked_current(scan, entries) else "stale"
             if scan.start is None:
                 return "missing"
             return "ok" if scan.region == self._toml_region(entries) else "stale"
@@ -536,13 +643,15 @@ class ClientManager:
         lines = scan.lines
         if remove:
             if scan.start is None:
-                return None
+                return self._remove_unmarked_toml(scan, entries) if scan.outside else None
             before, after = lines[:scan.start], lines[scan.end + 1:]
             if before and not before[-1].strip() and (not after or not after[0].strip()):
                 before = before[:-1]
             result = "".join(before + after)
             return result if result.strip() else ""
         if scan.outside:
+            if self._unmarked_current(scan, entries):
+                return None
             raise ValueError(
                 f"refusing to modify {path}: {', '.join(scan.outside)} defined outside the "
                 f"{MCP_START} / {MCP_END} region; delete it (portwright manages these two servers) and rerun"
@@ -559,6 +668,106 @@ class ClientManager:
             updated = f"{base}{eol}{eol}{block}" if base else block
         self._check_toml_result(path, updated, entries)
         return updated
+
+    def _unmarked_servers(self, scan: _TomlScan) -> dict[str, object] | None:
+        """Parsed portwright server tables outside any region, or None when they cannot be read reliably.
+
+        tomllib decides when available (3.11+); otherwise a reader for strings, booleans, integers and
+        arrays of those, which returns None (caller falls back to "different") for any other shape.
+        """
+        if tomllib is not None:
+            servers = tomllib.loads("".join(scan.lines)).get("mcp_servers")
+            servers = servers if isinstance(servers, dict) else {}
+            return {name: servers[name] for name in MCP_SERVERS if name in servers}
+        if scan.inline or scan.escaped:
+            return None
+        values: dict[str, object] = {}
+
+        def descend(parts: Sequence[str]) -> dict[str, object]:
+            node = values
+            for part in parts:
+                child = node.setdefault(part, {})
+                if not isinstance(child, dict):
+                    raise _UnsupportedToml
+                node = child
+            return node
+
+        try:
+            seen: set[tuple[str, ...]] = set()
+            for _, parts, is_array in scan.headers:
+                if not _owned_table(parts):
+                    continue
+                if is_array or parts in seen:
+                    return None
+                seen.add(parts)
+                descend(parts[1:])
+            for index, table, key, offset in scan.assigns:
+                full = table + key
+                node = descend(full[1:-1])
+                if full[-1] in node:
+                    return None
+                node[full[-1]] = _toml_line_value(scan.lines[index].strip()[offset:] + "\n" + "".join(scan.lines[index + 1:]))
+        except _UnsupportedToml:
+            return None
+        return values
+
+    def _unmarked_current(self, scan: _TomlScan, entries: dict[str, dict[str, object]]) -> bool:
+        """True when both portwright servers sit outside any region with exactly the expected parsed values."""
+        if scan.start is not None or scan.inline or scan.loose & set(entries):
+            return False
+        values = self._unmarked_servers(scan)
+        return values is not None and all(
+            values.get(name) == {"command": entry["command"], "args": entry["args"]}
+            for name, entry in entries.items())
+
+    def _remove_unmarked_toml(self, scan: _TomlScan, entries: dict[str, dict[str, object]]) -> str | None:
+        """Delete the unmarked portwright tables whose values equal the expected entries; None when none qualify."""
+        values = self._unmarked_servers(scan)
+        if values is None or scan.inline:
+            return None
+        names = {name for name, entry in entries.items()
+                 if name not in scan.loose and values.get(name) == {"command": entry["command"], "args": entry["args"]}}
+        if not names:
+            return None
+        if tomllib is None and scan.first_fence is not None and any(
+                _owned_table(parts) and index > scan.first_fence for index, parts, _ in scan.headers):
+            return None  # without a parser, a header after a multi-line string might sit inside that string
+        lines = scan.lines
+        starts = [index for index, _, _ in scan.headers]
+        spans: list[tuple[int, int]] = []
+        for index, parts, _ in scan.headers:
+            if _owned_table(parts) and parts[1] in names:
+                following = [other for other in starts if other > index]
+                end = (following[0] if following else len(lines)) - 1
+                while end > index and (not lines[end].strip() or lines[end].lstrip().startswith("#")):
+                    end -= 1
+                spans.append((index, end))
+        for start, end in sorted(spans, reverse=True):
+            before, after = lines[:start], lines[end + 1:]
+            if before and not before[-1].strip() and (not after or not after[0].strip()):
+                before = before[:-1]
+            elif not before:
+                while after and not after[0].strip():
+                    after = after[1:]
+            lines = before + after
+        result = "".join(lines)
+        if tomllib is not None:
+            try:
+                original = tomllib.loads("".join(scan.lines))
+                updated = tomllib.loads(result)
+            except tomllib.TOMLDecodeError:
+                return None
+            expected = dict(original)
+            servers = {name: value for name, value in dict(original.get("mcp_servers", {})).items() if name not in names}
+            if servers:
+                expected["mcp_servers"] = servers
+            else:
+                expected.pop("mcp_servers", None)
+            if updated.get("mcp_servers") == {}:
+                updated.pop("mcp_servers")
+            if updated != expected:
+                return None
+        return result if result.strip() else ""
 
     @staticmethod
     def _toml_region(entries: dict[str, dict[str, object]]) -> list[str]:
@@ -604,11 +813,27 @@ class ClientManager:
         table: list[str] = []
         fence = ""
 
-        def owned(parts: list[str]) -> bool:
-            return len(parts) >= 2 and parts[0] == "mcp_servers" and parts[1] in MCP_SERVERS
+        headers: list[tuple[int, tuple[str, ...], bool]] = []
+        assigns: list[tuple[int, tuple[str, ...], tuple[str, ...], int]] = []
+        loose: set[str] = set()
+        inline = False
+
+        escaped = False
+        first_fence: int | None = None
 
         def key_parts(key: str) -> list[str]:
-            return [part[1:-1] if part[0] in "\"'" else part for part in _TOML_PART_RE.findall(key)]
+            nonlocal escaped
+            parts: list[str] = []
+            for part in _TOML_PART_RE.findall(key):
+                if part[0] == '"' and "\\" in part:
+                    try:
+                        parts.append(json.loads(part))
+                    except ValueError:  # an escape JSON cannot decode (e.g. \U): the name stays unknown
+                        escaped = True
+                        parts.append(part[1:-1])
+                else:
+                    parts.append(part[1:-1] if part[0] in "\"'" else part)
+            return parts
 
         for index, raw in enumerate(lines):
             line = raw.strip()
@@ -631,18 +856,26 @@ class ClientManager:
             assign = None if header else _TOML_ASSIGN.match(line)
             if header:
                 table = key_parts(header.group(1))
-                if owned(table):
+                headers.append((index, tuple(table), line.startswith("[[")))
+                if _owned_table(table):
                     outside.append(f"[{'.'.join(table)}]")
             elif assign:
                 full = table + key_parts(assign.group(1))
-                if owned(full):
+                if _owned_table(full):
                     outside.append(".".join(full))
+                    assigns.append((index, tuple(table), tuple(key_parts(assign.group(1))), assign.end()))
+                    if not _owned_table(table):
+                        loose.add(full[1])
                 elif full == ["mcp_servers"]:
                     outside.append("inline mcp_servers table")
+                    inline = True
             fence = self._fence_after(line, fence)
+            if fence and first_fence is None:
+                first_fence = index
         if (start is None) != (end is None):
             raise unbalanced
-        return _TomlScan(lines, start, end, tuple(outside))
+        return _TomlScan(lines, start, end, tuple(outside), tuple(headers), tuple(assigns),
+                         frozenset(loose), inline, escaped, first_fence)
 
     @staticmethod
     def _read_raw(path: Path) -> str:
@@ -659,10 +892,10 @@ class ClientManager:
         """Return the multi-line string delimiter still open after `line` ('' when none)."""
         i = 0
         if fence:
-            close = line.find(fence)
+            close = ClientManager._multiline_close(line, 0, fence)
             if close < 0:
                 return fence
-            i = close + 3
+            i = close
         size = len(line)
         while i < size:
             char = line[i]
@@ -670,10 +903,10 @@ class ClientManager:
                 break
             if line.startswith('"""', i) or line.startswith("'''", i):
                 delimiter = line[i:i + 3]
-                close = line.find(delimiter, i + 3)
+                close = ClientManager._multiline_close(line, i + 3, delimiter)
                 if close < 0:
                     return delimiter
-                i = close + 3
+                i = close
             elif char == '"':
                 i += 1
                 while i < size and line[i] != '"':
@@ -685,6 +918,24 @@ class ClientManager:
             else:
                 i += 1
         return ""
+
+    @staticmethod
+    def _multiline_close(line: str, start: int, delimiter: str) -> int:
+        """Index just past the closing delimiter found from `start`, or -1; backslashes escape only in basic strings."""
+        i = start
+        while i < len(line):
+            if delimiter == '"""' and line[i] == "\\":
+                i += 2
+            elif line.startswith(delimiter, i):
+                i += 3
+                extra = 0
+                while extra < 2 and line[i:i + 1] == delimiter[0]:
+                    i += 1
+                    extra += 1
+                return i
+            else:
+                i += 1
+        return -1
 
     def _read_json_object(self, path: Path) -> dict[str, object]:
         if not path.exists() or not self._read_raw(path).strip():

@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 from portwright import cli  # noqa: E402
-from portwright.clients import MCP_END, MCP_SERVERS, MCP_START  # noqa: E402
+from portwright.clients import MCP_END, MCP_SERVERS, MCP_START, ClientManager  # noqa: E402
 from portwright.contracts import PACKAGE_ROOT  # noqa: E402
 
 try:
@@ -536,6 +536,181 @@ class EdgeCaseTest(McpBase):
         self.assertNotIn(b"\n", installed.replace(b"\r\n", b""))
         self.assertEqual(self.client("remove", "codex")[0], 0)
         self.assertEqual(self.codex.read_bytes(), original)
+
+
+class CodexUnmarkedTest(McpBase):
+    """Codex re-serializes config.toml: comments (markers included) vanish, arrays are reformatted."""
+
+    def table(self, name: str, args: list[str], *, spaced: bool = True) -> str:
+        quoted = ", ".join(json.dumps(arg) for arg in args)
+        array = f"[ {quoted} ]" if spaced else f"[{quoted}]"
+        return f"[mcp_servers.{name}]\nargs = {array}\ncommand = {json.dumps(COMMAND)}\n"
+
+    def portwright(self, home: Path | None = None) -> str:
+        home = home or self.home
+        return self.table("portwright", ["mcp", "--home", str(home)])
+
+    def skills(self) -> str:
+        return self.table("portwright-skills", ["skills", "serve", "--home", str(self.home)])
+
+    HEAD = 'model = "gpt-5"\n\n[mcp_servers.other]\nargs = [ "a" ]\ncommand = "y"\n\n'
+    TAIL = '\n[profiles.fast]\nmodel = "z"\n'
+
+    def fixture(self, portwright: str | None = None) -> str:
+        return f"{self.HEAD}{self.skills()}\n{portwright or self.portwright()}{self.TAIL}"
+
+    def wire(self, text: str) -> None:
+        if self.codex.exists():
+            self.codex.unlink()
+        self.install_all()
+        for stale in self.backups(self.codex):
+            stale.unlink()
+        self.write_text(self.codex, text)
+
+    def test_unmarked_equal_tables_are_ok_and_sync_leaves_the_file_alone(self) -> None:
+        text = self.fixture()
+        self.wire(text)
+        self.write_json(self.home / "portwright.json", {"version": 1, "hosts": {"mini": {"clients": ["codex"]}}})
+        os.environ["PORTWRIGHT_HOST"] = "mini"
+        self.assertIn("mcp=ok", self.client("doctor", "codex")[1])
+        code, output = self.run_cli("sync", "--json", *self.args)
+        self.assertEqual(code, 0, output)
+        self.assertEqual([row["status"] for row in json.loads(output)["clients"]], ["already-ok"])
+        self.assertEqual(self.codex.read_bytes(), text.encode("utf-8"))
+        self.assertEqual(self.backups(self.codex), [])
+        code, output = self.client("install", "codex")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.codex.read_bytes(), text.encode("utf-8"))
+
+    def test_unmarked_arrays_in_other_layouts_still_compare_equal(self) -> None:
+        home = json.dumps(str(self.home))
+        multiline = (
+            "[mcp_servers.portwright]\n"
+            f"command = {json.dumps(COMMAND)}  # kept\n"
+            f"args = [\n  'mcp',  # first\n  \"--home\",\n  {home},\n]\n"
+        )
+        self.wire(self.fixture(multiline))
+        self.assertIn("mcp=ok", self.client("doctor", "codex")[1])
+
+    def test_unmarked_tables_with_other_values_are_refused(self) -> None:
+        other = self.home.parent / "elsewhere"
+        for text in (
+            self.fixture(self.portwright(other)),
+            self.fixture(self.portwright() + 'enabled = false\n'),
+            self.fixture(self.portwright() + '\n[mcp_servers.portwright.env]\nTOKEN = "x"\n'),
+            f"{self.HEAD}{self.skills()}",
+        ):
+            with self.subTest(text=text):
+                self.wire(text)
+                self.assertIn("mcp=stale", self.client("doctor", "codex")[1])
+                code, output = self.client("install", "codex")
+                self.assertEqual(code, 2, output)
+                self.assertIn("portwright: refusing to modify", output)
+                self.assertIn("defined outside", output)
+                self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+                self.assertEqual(self.backups(self.codex), [])
+
+    def test_remove_deletes_unmarked_equal_tables_and_nothing_else(self) -> None:
+        self.wire(self.fixture())
+        code, output = self.client("remove", "codex")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), f"{self.HEAD}{self.TAIL.lstrip(chr(10))}")
+        self.assertEqual(len(self.backups(self.codex)), 1)
+
+    def test_remove_with_tables_at_the_ends_of_the_file(self) -> None:
+        self.wire(f'[profiles.a]\nmodel = "x"\n\n{self.portwright()}\n{self.skills()}')
+        code, output = self.client("remove", "codex")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), '[profiles.a]\nmodel = "x"\n')
+
+    def test_remove_deletes_only_the_unmarked_table_that_is_equal(self) -> None:
+        other = self.home.parent / "elsewhere"
+        mine = self.portwright(other)
+        self.wire(self.fixture(mine))
+        code, output = self.client("remove", "codex")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), f"{self.HEAD}{mine}{self.TAIL}")
+
+    def test_remove_leaves_unmarked_tables_with_other_values_untouched(self) -> None:
+        text = self.fixture(self.portwright(self.home.parent / "elsewhere")).replace(self.skills(), "")
+        self.wire(text)
+        code, output = self.client("remove", "codex")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+
+    NOTES = '[notes]\ntext = """\na \\"""\n[mcp_servers.portwright]\nb"""\nother = 1\n'
+
+    def test_escaped_triple_quote_does_not_expose_a_fake_header_inside_a_string(self) -> None:
+        self.wire(f"{self.HEAD}{self.skills()}\n{self.portwright()}\n{self.NOTES}")
+        self.assertIn("mcp=ok", self.client("doctor", "codex")[1])
+        code, output = self.client("remove", "codex")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), f"{self.HEAD}{self.NOTES}")
+
+    def test_fence_escapes_apply_to_basic_strings_only(self) -> None:
+        fence = ClientManager._fence_after
+        self.assertEqual(fence('a \\"""', '"""'), '"""')
+        self.assertEqual(fence('a \\""" b"""', '"""'), "")
+        self.assertEqual(fence("a \\'''", "'''"), "")
+        self.assertEqual(fence('a""""', '"""'), "")
+
+    def test_escaped_key_names_are_seen_as_portwright_tables(self) -> None:
+        extra = '\n[mcp_servers."portwrigh\\u0074".env]\nTOKEN = "x"\n'
+        text = self.fixture(self.portwright() + extra)
+        self.wire(text)
+        self.assertIn("mcp=stale", self.client("doctor", "codex")[1])
+        code, output = self.client("install", "codex")
+        self.assertEqual(code, 2, output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+        code, output = self.client("remove", "codex")
+        self.assertEqual(code, 0, output)
+        after = self.codex.read_text(encoding="utf-8")
+        self.assertNotIn("[mcp_servers.portwright-skills]", after)
+        self.assertIn(self.portwright() + extra, after)
+
+    def test_dotted_and_inline_shapes_are_not_installed_for_inspect_install_or_remove(self) -> None:
+        command = json.dumps(COMMAND)
+        pw = json.dumps(["mcp", "--home", str(self.home)])
+        sk = json.dumps(["skills", "serve", "--home", str(self.home)])
+        for text in (
+            f"[mcp_servers]\nportwright.command = {command}\nportwright.args = {pw}\n"
+            f"portwright-skills.command = {command}\nportwright-skills.args = {sk}\n",
+            f"mcp_servers = {{ portwright = {{ command = {command}, args = {pw} }}, "
+            f'"portwright-skills" = {{ command = {command}, args = {sk} }} }}\n',
+        ):
+            with self.subTest(text=text):
+                self.wire(text)
+                self.assertIn("mcp=stale", self.client("doctor", "codex")[1])
+                code, output = self.client("install", "codex")
+                self.assertEqual(code, 2, output)
+                self.assertIn("defined outside", output)
+                code, output = self.client("remove", "codex")
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+
+    def test_remove_at_the_start_of_the_file_leaves_no_leading_blank_line(self) -> None:
+        self.wire(f'{self.skills()}\n{self.portwright()}\n[profiles.a]\nm = 1\n')
+        code, output = self.client("remove", "codex")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), "[profiles.a]\nm = 1\n")
+
+    def test_without_a_parser_remove_skips_files_with_a_header_after_a_multiline_string(self) -> None:
+        text = f'[notes]\ntext = """\nx\n"""\n\n{self.skills()}\n{self.portwright()}'
+        self.wire(text)
+        with mock.patch("portwright.clients.tomllib", None):
+            code, output = self.client("remove", "codex")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+
+
+class CodexUnmarkedReaderTest(CodexUnmarkedTest):
+    """The same cases through the tomllib-free reader that Python 3.9 uses."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = mock.patch("portwright.clients.tomllib", None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
 
 class OmpExtensionTest(McpBase):

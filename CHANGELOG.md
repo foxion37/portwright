@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4.2] - 2026-12-01
+
+### Fixed
+- Codex rewrites `~/.codex/config.toml` and drops every comment, including the `# portwright:mcp:start/end` markers. Portwright then reported `mcp=stale` (a false Client drift in `client doctor`, the quiet hook line and the Oh My Pi status) and `portwright sync` refused. Unmarked `[mcp_servers.portwright]` / `[mcp_servers.portwright-skills]` header tables whose values equal the expected entries now count as installed; sync leaves the file untouched, and `client remove` deletes exactly those tables. Different values, dotted-key or inline forms, and escaped key names keep the previous refusal. Removal re-parses the whole file on Python 3.11+ and leaves it untouched if anything else would change; without `tomllib` it skips removal when a multi-line string precedes the tables.
+
 ## [4.4.1] - 2026-11-30
 
 ### Changed
