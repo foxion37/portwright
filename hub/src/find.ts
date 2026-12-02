@@ -7,7 +7,7 @@ import type { ExactLessons } from './auth.ts';
 /** Input refusals per token per day before every find_lesson call gets 429. */
 export const FIND_REFUSAL_LIMIT = 20;
 const SERVICE_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const STAT_COLUMNS = ['finds', 'exact_hits', 'similar_hits', 'empty_results', 'trial_opt_ins', 'refusals', 'limit_hits', 'duplicate_refusals', 'distinct_accepted'] as const;
+const STAT_COLUMNS = ['finds', 'exact_hits', 'similar_hits', 'empty_results', 'trial_opt_ins', 'refusals', 'limit_hits', 'duplicate_refusals', 'distinct_accepted', 'lookup_failures'] as const;
 export type StatColumn = typeof STAT_COLUMNS[number];
 
 /** Every find_lesson input refusal is this one error: nothing tells the caller which check failed. */
@@ -69,7 +69,7 @@ export async function findLesson(args: FindArguments, context: { db: D1Database;
 }
 
 /** Live exact-signature Lessons for the submit-time duplicate check. A lookup failure never blocks a submission: the check is a guardrail. */
-export function liveLessons(bucket: R2Bucket, audience: 'public' | 'company'): ExactLessons {
+export function liveLessons(bucket: R2Bucket, audience: 'public' | 'company', db: D1Database): ExactLessons {
   return async (serviceId, sig) => {
     try {
       const snapshot = await visibleSnapshot(bucket, { audience, includeTrial: true });
@@ -78,6 +78,10 @@ export function liveLessons(bucket: R2Bucket, audience: 'public' | 'company'): E
       return (index && Object.hasOwn(index.by_signature, sig) ? index.by_signature[sig] : [])
         .filter(entry => !recalled.has(`${entry.note_id}\0${entry.revision}`))
         .map(entry => ({ note_id: entry.note_id, service_version: entry.service_version }));
-    } catch { return []; }
+    } catch {
+      // The failure is counted (a number, never the error or the submitted text) so a silent skip shows up in find_stats.
+      try { await bumpStat(db, 'lookup_failures', today()); } catch { /* the submission stands */ }
+      return [];
+    }
   };
 }

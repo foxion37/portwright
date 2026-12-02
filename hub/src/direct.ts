@@ -178,7 +178,7 @@ export async function directFetch(request: Request, env: HubEnv, auth: AuthConte
       }
     }
     try {
-      const context = { db: env.HUB_DB, auth, org: env.HUB_ORG, exactLessons: liveLessons(env.SKILLS_BUCKET, env.HUB_AUDIENCE as 'public' | 'company') };
+      const context = { db: env.HUB_DB, auth, org: env.HUB_ORG, exactLessons: liveLessons(env.SKILLS_BUCKET, env.HUB_AUDIENCE as 'public' | 'company', env.HUB_DB) };
       const result = params.name === 'submit_lesson' ? await submitLesson(params.arguments as SubmitInput, context) : params.name === 'confirm_lesson' ? await confirmLesson(params.arguments as ConfirmInput, context) : await reportFailure(params.arguments as ReportInput, context);
       return respond({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result as Record<string, unknown>, isError: false });
     } catch (error) { const code = error instanceof InputError ? error.code : object(error) && typeof error.code === 'string' ? error.code : 'INTAKE_FAILED'; const status = error instanceof InputError ? error.status : object(error) && typeof error.status === 'number' ? error.status : 500; return rpcError(request, rpc.id, -32602, code, status, error instanceof DuplicateCandidateError ? { note_ids: error.note_ids } : undefined); }

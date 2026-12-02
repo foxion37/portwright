@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "audience": "public",
+  "commit": "cf13bd323409dff3db9997dd2530305178f54be2",
+  "notes": [
+    {
+      "note_id": "failure/2026-12-02-github-33333333-3333-4333-8333-333333333333",
+      "kind": "lesson",
+      "service_id": "github",
+      "revision": "sha256:4a20752783c42f64e5c854467fdec48351621e4838e75a6034baaed78c6742cf",
+      "grade": "trial",
+      "path": "trial/github/notes/2026-12-02-github-33333333-3333-4333-8333-333333333333.md",
+      "uri": "skill://portwright/commons/trial/github/notes/2026-12-02-github-33333333-3333-4333-8333-333333333333.md",
+      "file_digest": "sha256:91de4434d7f985bc87dba71d92e04f565c355f0358b53c1eb68798957fd09b1b",
+      "size": 650
+    }
+  ],
+  "lesson_index": {
+    "dir": "lesson-index"
+  }
+}

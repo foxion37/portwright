@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.5.1] - 2026-12-03
+
+### Fixed
+- Hub verifier `FIND` scenario, after its first live runs:
+  - Seed Lessons must pass the real judge. The error lines are plain (a per-run marker in the text raised the `personal` score to 0.14); a leftover exact match from an incomplete teardown now blocks the run with `find-leftover-present` before anything is submitted. The second seed reuses the INJECTION corpus's normal-04 text; the "wrong folder" Lesson no longer contradicts its error line.
+  - Operator review runs only after the confirmations are processed, and the recall review follows dispatched runs, as in `LIFECYCLE`.
+  - The `distinct_from` step passes on a gate verdict (published or held); the rejected `distinct_from` example uses the reason "Wrong working folder".
+  - An unexpected verifier error writes `<run_id>.unexpected.json` to the evidence directory with the exception type and code locations only.
+  - The duplicate-refusal step reads the 409 response through the bounded capture path (the plain request path keeps only the status of an error response), so `DUPLICATE_CANDIDATE` and its note ids are actually checked.
+  - Commons workflow runs are listed without GitHub's server-side `event=` filter, which lagged behind new dispatched runs for over 30 minutes; the event is filtered by the verifier.
+  - Evidence files: `<run_id>.exercise.json` keeps the exercise verdict when teardown fails, and `<run_id>.tool-rejections.jsonl` records each rejected tool call (tool, role, HTTP status, fixed error label only).
+- Hub: a failed submit-time duplicate lookup is counted in `find_stats.lookup_failures` (numbers only; D1 migration `0004_lookup_failures.sql`).
+
 ## [4.5.0] - 2026-12-02
 
 ### Added

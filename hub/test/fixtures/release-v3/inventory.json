@@ -1,0 +1,70 @@
+{
+ "schema_version": 2,
+ "commit": "cf13bd323409dff3db9997dd2530305178f54be2",
+ "release": "cf13bd323409-1skills",
+ "audience": "public",
+ "skills": [
+  {
+   "uri": "skill://portwright/commons/trial/github/SKILL.md",
+   "frontmatter": {
+    "name": "github",
+    "description": "Portwright trial notes for github.",
+    "grade": "trial"
+   },
+   "resources": [
+    {
+     "uri": "skill://portwright/commons/trial/github/SKILL.md",
+     "digest": "sha256:2f2a12d8d562671ee52e91b1b5d9c1ce038cd8e4bc4d0920c7e4f43de9660719",
+     "size": 422
+    },
+    {
+     "uri": "skill://portwright/commons/trial/github/notes/2026-12-02-github-33333333-3333-4333-8333-333333333333.md",
+     "digest": "sha256:91de4434d7f985bc87dba71d92e04f565c355f0358b53c1eb68798957fd09b1b",
+     "size": 650
+    }
+   ],
+   "grade": "trial",
+   "note_refs": [
+    {
+     "note_id": "failure/2026-12-02-github-33333333-3333-4333-8333-333333333333",
+     "revision": "sha256:4a20752783c42f64e5c854467fdec48351621e4838e75a6034baaed78c6742cf"
+    }
+   ]
+  }
+ ],
+ "files": [
+  {
+   "path": "trial/github/SKILL.md",
+   "digest": "sha256:2f2a12d8d562671ee52e91b1b5d9c1ce038cd8e4bc4d0920c7e4f43de9660719",
+   "size": 422,
+   "uri": "skill://portwright/commons/trial/github/SKILL.md"
+  },
+  {
+   "path": "trial/github/notes/2026-12-02-github-33333333-3333-4333-8333-333333333333.md",
+   "digest": "sha256:91de4434d7f985bc87dba71d92e04f565c355f0358b53c1eb68798957fd09b1b",
+   "size": 650,
+   "uri": "skill://portwright/commons/trial/github/notes/2026-12-02-github-33333333-3333-4333-8333-333333333333.md"
+  },
+  {
+   "path": "lesson-index/github.json",
+   "digest": "sha256:043f6903053fb0ea3d34bc7f09d0cc2c1955b55ff76c2eebb34a6c4d5a80d59a",
+   "size": 1296
+  },
+  {
+   "path": "note-index.json",
+   "digest": "sha256:3891d383f0ddeab55bc9b8834768393d98b57c8ea6f24f2f29a8fb494f2ad7c9",
+   "size": 769
+  },
+  {
+   "path": "release.json",
+   "digest": "sha256:625063d0f0703a85ef3c42aa7c37daa67e0a70cf6402bbfe5228087e6bf63698",
+   "size": 248
+  }
+ ],
+ "note_index": {
+  "path": "note-index.json",
+  "digest": "sha256:3891d383f0ddeab55bc9b8834768393d98b57c8ea6f24f2f29a8fb494f2ad7c9",
+  "size": 769
+ },
+ "aliases": {}
+}
