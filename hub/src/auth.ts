@@ -6,7 +6,10 @@ export type AuthContext = { hash: string; org: string; scope: Scope; lineage_id:
 export type AuthEnv = { HUB_DB: D1Database; HUB_ORG: string };
 
 /** Execution context shared by the DB-backed operations. */
-export type DbContext = { db: D1Database; auth: AuthContext; org: string };
+export type LiveLesson = { note_id: string; service_version: string | null };
+/** Live (stable or trial, not recalled) Lessons of one service whose error-line signature is exact. Wired by the Worker; absent in bare DB tests. */
+export type ExactLessons = (serviceId: string, signature: string) => Promise<LiveLesson[]>;
+export type DbContext = { db: D1Database; auth: AuthContext; org: string; exactLessons?: ExactLessons };
 
 const CODES = {
   UNAUTHORIZED: 401,
@@ -22,6 +25,7 @@ const CODES = {
   SETTLEMENT_CONFLICT: 409,
   SETTLEMENT_EXCEEDS_RESERVATION: 409,
   DAILY_LIMIT: 429,
+  DUPLICATE_CANDIDATE: 409,
   QUEUE_FULL: 503,
   CONFIG_INVALID: 500,
 } as const;

@@ -514,11 +514,12 @@ class TestH1WireContract(SharedCase):
                 self.assertRegex(entry["path"], r"^(stable|trial)/")
                 self.assertEqual(entry["uri"], "skill://portwright/commons/" + entry["path"])
             else:
-                self.assertIn(entry["path"], {"note-index.json", "release.json"})
+                self.assertTrue(entry["path"] in {"note-index.json", "release.json"} or entry["path"].startswith("lesson-index/"), entry["path"])
         listed = next(entry for entry in inventory["files"] if entry["path"] == "note-index.json")
         self.assertEqual((listed["digest"], listed["size"]), (inventory["note_index"]["digest"], inventory["note_index"]["size"]))
         index = json.loads(objects["note-index.json"])
-        self.assertEqual(set(index), set(fixture_index))
+        # The optional lesson-index pointer is the only addition to the H1 note-index shape.
+        self.assertEqual(set(index) - {"lesson_index"}, set(fixture_index))
         self.assertEqual({frozenset(note) for note in index["notes"]}, {frozenset(note) for note in fixture_index["notes"]})
 
     def test_h1_reader_accepts_builder_output(self) -> None:

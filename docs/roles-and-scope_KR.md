@@ -22,7 +22,7 @@ portwright는 AI 에이전트가 외부 도구의 현재 절차와 재사용할 
 
 공유 Hub의 `stable` 노트만 기본 preflight·번들·MCP 조회에 나옵니다. `trial`은 시험 자료로, 로컬에서는 `--include-trial` 또는 해당 Hub 설정의 `include_trial: true`를 명시해야 볼 수 있습니다. 서로 다른 초대 토큰 계보 세 건의 확인과 Operator 검토로 `stable`로 승격하며 본문 revision이 바뀌면 재확인합니다. 서로 다른 계보 두 건은 `trial`을 신고해 회수할 수 있고 `stable` 회수에는 Operator 확인도 필요합니다. 회수는 노트 id와 revision에 적용되며 과거 pin과 동기화한 로컬 캐시에도 반영됩니다. 오프라인에는 이미 받은 회수를 계속 적용하지만 아직 받지 않은 새 회수는 재연결 전까지 알 수 없습니다.
 
-제출은 MCP 전용(`submit_lesson`, `confirm_lesson`, `report_failure`)이며 CLI 제출 명령과 GitHub Issue/PR 자유 본문 접수는 없습니다. 선택한 Hub 설정과 토큰 환경변수가 있을 때에만 로컬 MCP가 제출 도구를 노출합니다. 자유 본문을 검사하고 확인·실패 신고에서는 그 Hub의 활성 스냅샷에 노트 id와 revision이 있는지도 요청 전 확인합니다. company에서 명시적으로 읽은 노트를 기본 public Hub로 신고할 수 없습니다. Hub는 영속 저장 전에 다시 검사합니다. 공개 토큰은 Operator, 회사 토큰은 회사 관리자가 발급하며 직접 가입은 없습니다. 토큰은 Hub 인증용이지 외부 도구 자격증명이 아닙니다. Hub에는 토큰 해시, 조직, 권한(`read|submit|operator`), 만료, 비식별 계보 id만 저장합니다.
+제출은 MCP 전용(`submit_lesson`, `confirm_lesson`, `report_failure`)이며 CLI 제출 명령과 GitHub Issue/PR 자유 본문 접수는 없습니다. 조회는 읽기 전용입니다. MCP 도구 `find_lesson`(read·submit 토큰)과 로컬 `portwright lesson find` 명령이 한 줄 에러 발췌로 현재 릴리스를 검색하며, 아무것도 쓰지 않고 결과는 신뢰하지 않는 데이터이며 trial Lesson은 명시적으로 요청할 때만 나옵니다. 선택한 Hub 설정과 토큰 환경변수가 있을 때에만 로컬 MCP가 제출 도구를 노출합니다. 자유 본문을 검사하고 확인·실패 신고에서는 그 Hub의 활성 스냅샷에 노트 id와 revision이 있는지도 요청 전 확인합니다. company에서 명시적으로 읽은 노트를 기본 public Hub로 신고할 수 없습니다. Hub는 영속 저장 전에 다시 검사합니다. 공개 토큰은 Operator, 회사 토큰은 회사 관리자가 발급하며 직접 가입은 없습니다. 토큰은 Hub 인증용이지 외부 도구 자격증명이 아닙니다. Hub에는 토큰 해시, 조직, 권한(`read|submit|operator`), 만료, 비식별 계보 id만 저장합니다.
 
 ### 로컬 동기화와 MCP Client
 

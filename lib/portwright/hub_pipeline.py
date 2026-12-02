@@ -6,7 +6,9 @@ imports the builder, bundle gate and publisher from the code root checkout and n
 from the commons checkout.
 
 Reason codes emitted by :func:`gate_submission` and the run stages are fixed
-identifiers; payload text is never echoed back into a result.
+identifiers; payload text is never echoed back into a result. The one exception is
+the Operator's :func:`review_revision` summary, which shows a Lesson's confirmation
+evidence, near-copies and ``distinct_from`` reasons beside its fix so the Operator can judge them.
 """
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Sequence
 
-from . import doc_cache, hub_contracts
+from . import doc_cache, hub_contracts, lesson_find
 from .hub_contracts import GATE_VERSION, HEX40_RE as COMMIT_RE, REVISION_RE
 from .jev import ENDPOINT as JEV_ENDPOINT, MODEL as JEV_MODEL
 from .memory import SECRET_PATTERNS
@@ -808,6 +810,9 @@ def _gate_identity(item: dict) -> dict:
     if item.get("target_note_id") and item.get("expected_revision"):
         payload["note_id"] = item["target_note_id"]
         payload["expected_revision"] = item["expected_revision"]
+    for optional in ("error_line", "distinct_from"):
+        if item.get(optional) is not None:
+            payload[optional] = item[optional]
     try:
         validated = hub_contracts.validate_submission(payload)
     except (ValueError, TypeError, KeyError) as error:
@@ -828,6 +833,13 @@ def _gate_identity(item: dict) -> dict:
     note = _parse_note(fields["body"])
     if not note["has_frontmatter"]:
         raise _GateStop("held", "note_mismatch")
+    if fields["kind"] == "lesson" and fields.get("error_line"):
+        # The submitted error line becomes the Lesson's frontmatter before its revision is computed.
+        try:
+            fields["body"] = item["body"] = hub_contracts.render_note(fields["body"], updates={"error_line": fields["error_line"]})
+        except ValueError as error:
+            raise _GateStop("held", "note_mismatch") from error
+        note = _parse_note(fields["body"])
     metadata = note["metadata"]
     if any(key in metadata for key in FORBIDDEN_METADATA):
         raise _GateStop("held", "note_mismatch")
@@ -2272,7 +2284,8 @@ def review_revision(
         raise PipelineError("decision_invalid")
     if not REVISION_RE.fullmatch(str(revision)):
         raise PipelineError("revision_invalid")
-    note = next((entry for entry in note_entries(CommonsRepo(commons)) if entry["note_id"] == note_id and entry["revision"] == revision), None)
+    entries = note_entries(CommonsRepo(commons))
+    note = next((entry for entry in entries if entry["note_id"] == note_id and entry["revision"] == revision), None)
     if note is None:
         raise PipelineError("note_not_found")
     token = os.environ.get("HUB_OPERATOR_TOKEN")
@@ -2282,7 +2295,8 @@ def review_revision(
     sync_status, sync_body = client.sync(include_trial=True)
     delivered = {(item.get("note_id"), item.get("revision")) for item in (sync_body.get("notes") or []) if isinstance(item, dict)} if sync_status == 200 else set()
     note = dict(note, published=(note_id, revision) in delivered)
-    evaluation = evaluate_revision(note, client.events(note_id=note_id, revision=revision), _now())
+    events = client.events(note_id=note_id, revision=revision)
+    evaluation = evaluate_revision(note, events, _now())
     summary = {
         "note_id": note_id,
         "revision": revision,
@@ -2291,6 +2305,8 @@ def review_revision(
         "approve": approve,
         "posted": False,
     }
+    if note.get("kind") == "lesson":
+        summary["lesson"] = _lesson_review(entries, note, events, client)
     if not approve:
         return summary
     if not expected_events_digest:
@@ -2309,6 +2325,62 @@ def review_revision(
     )
     summary["posted"] = status == 200
     return summary
+
+
+NEAR_COPY = 0.8
+
+
+def _lesson_review(entries: Sequence[dict], note: dict, events: Sequence[dict], client: "HubClient") -> dict:
+    """What the Operator needs beside a Lesson's fix: its error line, each confirming lineage's
+    evidence (flagged when it copies the fix text), other Lessons of the service whose fix is a
+    near-copy, and the ``distinct_from`` claim of the submission that created it."""
+    fix = lesson_find.fix_section(note["text"])
+    confirmations = []
+    for event in events:
+        if not isinstance(event, dict) or event.get("kind") != "confirm" or not _eligible(event):
+            continue
+        evidence = _event_payload(event).get("success_evidence")
+        evidence = evidence if isinstance(evidence, dict) else {}
+        text = f"{evidence.get('action', '')} {evidence.get('outcome', '')}".strip()
+        confirmations.append({
+            "lineage": str(event.get("lineage_id", ""))[:8],
+            "validation": _event_payload(event).get("validation"),
+            "action": evidence.get("action"),
+            "outcome": evidence.get("outcome"),
+            "copies_fix": bool(fix) and lesson_find.text_overlap(text, fix) >= NEAR_COPY,
+        })
+    near_copies = []
+    for other in entries:
+        if other["kind"] != "lesson" or other["note_id"] == note["note_id"] or other["service_id"] != note["service_id"]:
+            continue
+        other_fix = lesson_find.fix_section(other["text"])
+        overlap = lesson_find.text_overlap(fix, other_fix) if fix and other_fix else 0.0
+        if overlap >= NEAR_COPY:
+            near_copies.append({"note_id": other["note_id"], "revision": other["revision"], "overlap": overlap})
+    review = {
+        "error_line": lesson_find.extract_error_line(note["text"]),
+        "fix": fix,
+        "confirmations": confirmations,
+        "near_copies": near_copies,
+        "distinct_from": None,
+    }
+    intake_id = note.get("intake_id")
+    try:
+        row = next((item for state in ("published", "committed") for item in client.intake(state) if item.get("id") == intake_id), None)
+    except PipelineError:
+        review["distinct_from_status"] = "unavailable"
+        return review
+    claim = row.get("distinct_from") if isinstance(row, dict) else None
+    if isinstance(claim, dict):
+        by_id = {entry["note_id"]: entry for entry in entries if entry["kind"] == "lesson"}
+        review["distinct_from"] = {
+            "reason": claim.get("reason"),
+            "compared": [
+                {"note_id": other_id, "error_line": lesson_find.extract_error_line(by_id[other_id]["text"]), "fix": lesson_find.fix_section(by_id[other_id]["text"])}
+                for other_id in claim.get("note_ids") or [] if other_id in by_id
+            ],
+        }
+    return review
 
 
 def _validate_audience(audience: str) -> str:

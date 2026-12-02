@@ -87,6 +87,17 @@ def _parser() -> argparse.ArgumentParser:
     sync.add_argument("--offline", action="store_true")
     sync.add_argument("--home")
 
+    lesson = sub.add_parser("lesson", help="Look up Lessons by error line (read-only; writes stay MCP tools)")
+    lesson_sub = lesson.add_subparsers(dest="lesson_command", required=True)
+    find = lesson_sub.add_parser("find", help="Read the error line from stdin or --error-file, screen it locally, search local Lessons and the configured Hub")
+    find.add_argument("--service", required=True)
+    find.add_argument("--error-file", help="file holding the error text (stdin when omitted; never an argument)")
+    find.add_argument("--service-version")
+    find.add_argument("--include-trial", action="store_true")
+    find.add_argument("--hub", choices=("public", "company"))
+    find.add_argument("--offline", action="store_true", help="local Lessons only; no network call")
+    find.add_argument("--home")
+
     browser = sub.add_parser("browser", help="Select a browser menu candidate for a goal (extraction stays in the browser)")
     browser_sub = browser.add_subparsers(dest="browser_command", required=True)
     select = browser_sub.add_parser("select")
@@ -542,6 +553,12 @@ def main(argv: list[str] | None = None) -> int:
             from .hub_sync import sync
             print(json.dumps(sync(_root(args.home), hub=args.hub, include_trial=args.include_trial, offline=args.offline),
                              ensure_ascii=False))
+            return 0
+        if args.command == "lesson":
+            from .lesson_cli import find, read_error_text
+
+            print(json.dumps(find(_root(args.home), args.service, read_error_text(args.error_file), service_version=args.service_version,
+                                  include_trial=args.include_trial, hub=args.hub, offline=args.offline), ensure_ascii=False))
             return 0
         if args.command == "memory":
             return _memory(args)

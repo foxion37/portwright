@@ -24,7 +24,7 @@ async function worker(t, audience = 'public', intake = 'true') {
   } }] });
   t.after(() => runtime.dispose());
   const db = await runtime.getD1Database('HUB_DB');
-  for (const statement of (await readFile(new URL('../migrations/0001_intake.sql', import.meta.url), 'utf8')).split(';').map(s => s.trim()).filter(Boolean)) await db.prepare(statement).run();
+  for (const migration of ['0001_intake.sql', '0003_find_lesson.sql']) for (const statement of (await readFile(new URL(`../migrations/${migration}`, import.meta.url), 'utf8')).split(';').map(s => s.trim()).filter(Boolean)) await db.prepare(statement).run();
   await db.prepare('INSERT INTO tokens(hash,org,scope,expires,lineage_id,created) VALUES(?,?,?,?,?,?)').bind(hash, 'public', 'read', 4000000000, 'reader-lineage', 1).run();
   const raw = await runtime.getR2Bucket('SKILLS_BUCKET');
   const bucket = { get: (...a) => raw.get(...a), put: (k,v,o) => raw.put(k,v,o?.onlyIf instanceof Headers ? { ...o, onlyIf: new MFHeaders(o.onlyIf) } : o) };

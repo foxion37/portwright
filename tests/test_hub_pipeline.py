@@ -340,6 +340,7 @@ class HubFixture:
             CREATE TABLE tokens (hash TEXT PRIMARY KEY, lineage_id TEXT, org TEXT, scope TEXT, revoked INTEGER DEFAULT 0, expires INTEGER);
             CREATE TABLE intake (id TEXT PRIMARY KEY, token_hash TEXT, lineage_id TEXT, kind TEXT, service_id TEXT,
               target_note_id TEXT, expected_revision TEXT, body TEXT, doc_url TEXT, success_evidence TEXT,
+              error_line TEXT, distinct_from TEXT,
               state TEXT DEFAULT 'pending', reason_code TEXT, note_id TEXT, revision TEXT, gate_digest TEXT,
               commit_sha TEXT, created INTEGER, updated INTEGER);
             CREATE TABLE events (id TEXT PRIMARY KEY, intake_id TEXT, note_id TEXT, revision TEXT, lineage_id TEXT,
@@ -601,7 +602,7 @@ class HubFixture:
                 return 404, {"error": "missing"}, {}
             state = "held" if action == "hold" else "rejected"
             self.conn.execute(
-                "UPDATE intake SET state=?, reason_code=?, body=NULL, doc_url=NULL, success_evidence=NULL, updated=? WHERE id=?",
+                "UPDATE intake SET state=?, reason_code=?, body=NULL, doc_url=NULL, success_evidence=NULL, error_line=NULL, distinct_from=NULL, updated=? WHERE id=?",
                 (state, body.get("reason_code", ""), int(time.time()), intake_id),
             )
             self.conn.commit()
@@ -619,7 +620,7 @@ class HubFixture:
             if row["commit_sha"] != body.get("commit") or row["revision"] != body.get("revision"):
                 return 409, {"error": "conflict"}, {}
             self.conn.execute(
-                "UPDATE intake SET state='published', body=NULL, doc_url=NULL, success_evidence=NULL, updated=? WHERE id=?",
+                "UPDATE intake SET state='published', body=NULL, doc_url=NULL, success_evidence=NULL, error_line=NULL, updated=? WHERE id=?",
                 (int(time.time()), intake_id),
             )
             self.conn.commit()

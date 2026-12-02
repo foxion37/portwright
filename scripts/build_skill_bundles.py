@@ -39,7 +39,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-from portwright import hub_contracts  # noqa: E402
+from portwright import hub_contracts, lesson_find  # noqa: E402
 from portwright.contracts import (  # noqa: E402
     SERVICE_ID_RE,
     distributable_notes,
@@ -89,6 +89,7 @@ RESERVED_NAMES = {"personal", "local", *PACKAGED_SKILLS}  # "local" prefixes por
 MARKER = ".portwright-build"
 MAX_RESOURCE_BYTES = 1024 * 1024
 SEGMENT_RE = re.compile(r"[A-Za-z0-9._~-]+")
+LESSON_INDEX_DIR = "lesson-index"
 
 AUDIENCES = ("personal", "public", "company")
 SHARED_AUDIENCES = ("public", "company")
@@ -395,7 +396,21 @@ def build_shared(out: Path, content_root: Path, audience: str, withheld: frozens
                 "files": files[before:],
             }
         index_notes.sort(key=lambda item: (item["note_id"], item["grade"]))
-        note_index = {"schema_version": 1, "audience": audience, "commit": commit, "notes": index_notes}
+        # Per-service lesson lookup files, built from every live Lesson revision (existing Lessons are
+        # backfilled by extraction); services without a usable error line get no file and answer empty.
+        lesson_entries: dict[str, list[dict]] = {}
+        for note in notes:
+            if note["wire_kind"] != "lesson":
+                continue
+            entry = lesson_find.lesson_entry(note, note["data"].decode("utf-8"))
+            if entry is not None:
+                lesson_entries.setdefault(note["service_id"], []).append(entry)
+        for service_id, entries in sorted(lesson_entries.items()):
+            path = f"{LESSON_INDEX_DIR}/{service_id}.json"
+            data = (json.dumps(lesson_find.build_index(service_id, commit, entries), ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+            guard(path, data, public=True)
+            emit(staging, path, data, files)
+        note_index = {"schema_version": 1, "audience": audience, "commit": commit, "notes": index_notes, "lesson_index": {"dir": LESSON_INDEX_DIR}}
         verdict = hub_contracts.validate_note_index(note_index)
         if not verdict["ok"]:
             raise SystemExit("note index is not valid: " + ", ".join(verdict["errors"]))

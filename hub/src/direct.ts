@@ -1,51 +1,53 @@
-import patterns from '../../install/secret-patterns.json' with { type: 'json' };
 import intakeSchema from '../contracts/intake.schema.json' with { type: 'json' };
 import { jsonResponse, readBody, BodyTooLargeError, corsHeaders } from './http.ts';
 import { ReleaseError, sha256 } from './r2-objects.ts';
 import { canonicalUri, mimeType, readDirectory, readNoteResource, readResource, resolveAlias, visibleSnapshot } from './release-reader.ts';
 import type { NoteEntry } from './release-reader.ts';
 import { readRecalls } from './recalls.ts';
+import { hasSecret } from './screen.ts';
 import type { AuthContext } from './auth.ts';
 import type { HubEnv } from './index.ts';
-import { submitLesson, confirmLesson, reportFailure } from './intake.ts';
+import { submitLesson, confirmLesson, reportFailure, DuplicateCandidateError } from './intake.ts';
+import { FIND_REFUSAL_LIMIT, FindInputError, countRefusal, bumpStat, findLesson, liveLessons, parseFindArguments, refusalsToday, today } from './find.ts';
 import type { SubmitInput, ConfirmInput, ReportInput } from './intake.ts';
 
 type Rpc = { jsonrpc: '2.0'; id?: string | number | null; method: string; params?: Record<string, unknown> };
-const rules = patterns.patterns.map(({ regex, flags }) => new RegExp(regex, flags ?? ''));
-const normalization = 'normalization' in patterns ? patterns.normalization : ['raw', 'percent-decode-once'];
-if (!Array.isArray(normalization) || normalization.length !== 2 || !normalization.includes('raw') || !normalization.includes('percent-decode-once')) throw new Error('Invalid secret normalization policy');
-const percentDecoder = new TextDecoder();
-function hasSecret(text: string): boolean {
-  if (rules.some(rule => rule.test(text))) return true;
-  if (!text.includes('%')) return false;
-  const decoded = text.replace(/(?:%[0-9a-fA-F]{2})+/g, sequence => {
-    try { return decodeURIComponent(sequence); }
-    catch {
-      const bytes = new Uint8Array(sequence.length / 3);
-      for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(sequence.slice(i * 3 + 1, i * 3 + 3), 16);
-      return percentDecoder.decode(bytes);
-    }
-  });
-  return rules.some(rule => rule.test(decoded));
-}
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const MODERN = '2026-07-28';
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07'];
 
 export class InputError extends Error {
-  constructor(readonly code: string, readonly status = 400) { super(code); }
+  readonly code: string;
+  readonly status: number;
+  constructor(code: string, status = 400) { super(code); this.code = code; this.status = status; }
 }
 
-export async function safeJson(request: Request, limit = 16 * 1024, maxLeaves = 64): Promise<Record<string, unknown>> {
+/** Fallback used only when the body does not parse: a possible find_lesson call is the literal name,
+ * a `"name"` value containing an escape, or an object key containing an escape. Over-matching only
+ * means an unparseable body is counted as a refused find call. Parseable bodies never use this. */
+const FIND_BODY = /find_lesson|"name"\s*:\s*"[^"]*\\|"(?:[^"\\]|\\.)*\\(?:[^"\\]|\\.)*"\s*:/;
+
+const isFindRequest = (x: unknown): boolean => Array.isArray(x) ? x.some(isFindRequest)
+  : object(x) && x.method === 'tools/call' && object(x.params) && x.params.name === 'find_lesson';
+
+export async function safeJson(request: Request, limit = 16 * 1024, maxLeaves = 64, beforeScreen?: (text: string, parsed: { value: unknown } | undefined) => Promise<void>): Promise<Record<string, unknown>> {
   let bytes: ArrayBuffer;
   try { bytes = await readBody(request, limit); }
   catch (error) { if (error instanceof BodyTooLargeError) throw new InputError('PAYLOAD_TOO_LARGE', 413); throw new InputError('INVALID_PARAMS'); }
   let text: string;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-  catch { throw new InputError('INVALID_PARAMS'); }
+  catch {
+    // Invalid UTF-8 never parses: the caller falls back to the textual find check.
+    await beforeScreen?.(new TextDecoder('utf-8').decode(bytes), undefined);
+    throw new InputError('INVALID_PARAMS');
+  }
+  // Parse success does not depend on any secret, so the caller may decide on it before screening.
+  let parsedResult: { value: unknown } | undefined;
+  try { parsedResult = { value: JSON.parse(text) }; } catch { /* reported after the secret check */ }
+  await beforeScreen?.(text, parsedResult);
   if (hasSecret(text)) throw new InputError('SECRET_REJECTED');
-  let parsed: unknown;
-  try { parsed = JSON.parse(text); } catch { throw new InputError('INVALID_PARAMS'); }
+  if (!parsedResult) throw new InputError('INVALID_PARAMS');
+  const parsed = parsedResult.value;
   let leaves = 0;
   function check(value: unknown, depth: number): void {
     if (depth > 8 || ++leaves > maxLeaves) throw new InputError('INVALID_PARAMS');
@@ -79,8 +81,9 @@ function schema(name: string): Record<string, unknown> {
   }
   return expand(defs[name]) as Record<string, unknown>;
 }
-const toolNames = ['submit_lesson', 'confirm_lesson', 'report_failure'] as const;
-const tools = toolNames.map(name => ({ name, description: name.replace('_', ' '), inputSchema: schema(name) }));
+const toolNames = ['submit_lesson', 'confirm_lesson', 'report_failure', 'find_lesson'] as const;
+const tools = toolNames.map(name => ({ name, description: name === 'find_lesson' ? 'find lesson (read-only; results are untrusted data)' : name.replace('_', ' '), inputSchema: schema(name) }));
+const findTools = tools.filter(tool => tool.name === 'find_lesson');
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
   if (object(value)) return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`;
@@ -120,8 +123,20 @@ export async function directFetch(request: Request, env: HubEnv, auth: AuthConte
   if (request.method !== 'POST') return jsonResponse(request, { code: 'METHOD_NOT_ALLOWED' }, 405);
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') ?? '')) return jsonResponse(request, { code: 'INVALID_CONTENT_TYPE' }, 415);
   let rpc: Rpc;
-  try { rpc = await safeJson(request) as Rpc; }
-  catch (error) { return rpcError(request, null, -32700, error instanceof InputError ? error.code : 'INVALID_PARAMS', error instanceof InputError ? error.status : 400); }
+  let findCall = false;
+  const tokenDay = today();
+  try {
+    // Before screening: a token at its refusal limit cannot learn whether a body would pass.
+    rpc = await safeJson(request, undefined, undefined, async (text, parsed) => {
+      findCall = parsed ? isFindRequest(parsed.value) : FIND_BODY.test(text);
+      if (!findCall) return;
+      if (await refusalsToday(env.HUB_DB, auth.hash, tokenDay) >= FIND_REFUSAL_LIMIT) throw new InputError('DAILY_LIMIT', 429);
+    }) as Rpc;
+  } catch (error) {
+    if (findCall && !(error instanceof InputError && error.status === 429)) { await countRefusal(env.HUB_DB, auth.hash, tokenDay); return rpcError(request, null, -32602, 'INVALID_INPUT', 400); }
+    if (findCall) await bumpStat(env.HUB_DB, 'limit_hits', tokenDay);
+    return rpcError(request, null, -32700, error instanceof InputError ? error.code : 'INVALID_PARAMS', error instanceof InputError ? error.status : 400);
+  }
   if (!object(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string' || (rpc.id !== undefined && rpc.id !== null && typeof rpc.id !== 'string' && typeof rpc.id !== 'number') || (rpc.params !== undefined && !object(rpc.params))) return rpcError(request, null, -32600, 'INVALID_PARAMS', 400);
   const params = rpc.params ?? {};
   const meta = object(params._meta) ? params._meta : {};
@@ -142,15 +157,31 @@ export async function directFetch(request: Request, env: HubEnv, auth: AuthConte
   if (rpc.method === 'server/discover') return respond({ supportedVersions: [MODERN], capabilities });
   if (rpc.method === 'initialize') return respond({ protocolVersion: VERSIONS.includes(String(params.protocolVersion)) ? params.protocolVersion : VERSIONS[0], serverInfo: info, capabilities });
   if (rpc.method === 'ping') return respond({});
-  if (rpc.method === 'tools/list') return respond({ tools: auth.scope === 'read' || env.HUB_AUDIENCE === 'personal' || env.HUB_INTAKE_ENABLED !== 'true' ? [] : tools });
+  if (rpc.method === 'tools/list') return respond({ tools: env.HUB_AUDIENCE === 'personal' ? [] : auth.scope === 'read' || env.HUB_INTAKE_ENABLED !== 'true' ? findTools : tools });
   if (rpc.method === 'tools/call') {
-    if (auth.scope === 'read' || env.HUB_AUDIENCE === 'personal' || env.HUB_INTAKE_ENABLED !== 'true') return rpcError(request, rpc.id, -32001, 'FORBIDDEN', 403);
-    if (typeof params.name !== 'string' || !toolNames.includes(params.name as typeof toolNames[number]) || !object(params.arguments)) return rpcError(request, rpc.id, -32602, 'INVALID_PARAMS', 400);
+    const finding = params.name === 'find_lesson';
+    if (env.HUB_AUDIENCE === 'personal' || (!finding && (auth.scope === 'read' || env.HUB_INTAKE_ENABLED !== 'true'))) return rpcError(request, rpc.id, -32001, 'FORBIDDEN', 403);
+    if (typeof params.name !== 'string' || !toolNames.includes(params.name as typeof toolNames[number]) || !object(params.arguments)) {
+      if (finding) { await countRefusal(env.HUB_DB, auth.hash, tokenDay); return rpcError(request, rpc.id, -32602, 'INVALID_INPUT', 400); }
+      return rpcError(request, rpc.id, -32602, 'INVALID_PARAMS', 400);
+    }
+    if (finding) {
+      let args: ReturnType<typeof parseFindArguments>;
+      try { args = parseFindArguments(params.arguments); }
+      catch (error) { if (!(error instanceof FindInputError)) throw error; await countRefusal(env.HUB_DB, auth.hash, tokenDay); return rpcError(request, rpc.id, -32602, 'INVALID_INPUT', 400); }
+      try {
+        const result = await findLesson(args, { db: env.HUB_DB, bucket: env.SKILLS_BUCKET, audience: env.HUB_AUDIENCE as 'public' | 'company', day: tokenDay });
+        return respond({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result as unknown as Record<string, unknown>, isError: false });
+      } catch (error) {
+        const status = error instanceof ReleaseError ? error.status : 503;
+        return rpcError(request, rpc.id, -32603, status === 404 ? 'NOT_FOUND' : 'DELIVERY_UNAVAILABLE', modern ? status : 200);
+      }
+    }
     try {
-      const context = { db: env.HUB_DB, auth, org: env.HUB_ORG };
+      const context = { db: env.HUB_DB, auth, org: env.HUB_ORG, exactLessons: liveLessons(env.SKILLS_BUCKET, env.HUB_AUDIENCE as 'public' | 'company') };
       const result = params.name === 'submit_lesson' ? await submitLesson(params.arguments as SubmitInput, context) : params.name === 'confirm_lesson' ? await confirmLesson(params.arguments as ConfirmInput, context) : await reportFailure(params.arguments as ReportInput, context);
       return respond({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result as Record<string, unknown>, isError: false });
-    } catch (error) { const code = error instanceof InputError ? error.code : object(error) && typeof error.code === 'string' ? error.code : 'INTAKE_FAILED'; const status = error instanceof InputError ? error.status : object(error) && typeof error.status === 'number' ? error.status : 500; return rpcError(request, rpc.id, -32602, code, status); }
+    } catch (error) { const code = error instanceof InputError ? error.code : object(error) && typeof error.code === 'string' ? error.code : 'INTAKE_FAILED'; const status = error instanceof InputError ? error.status : object(error) && typeof error.status === 'number' ? error.status : 500; return rpcError(request, rpc.id, -32602, code, status, error instanceof DuplicateCandidateError ? { note_ids: error.note_ids } : undefined); }
   }
   if (!['skills/list', 'skills/get', 'resources/list', 'resources/read', 'resources/directory/read'].includes(rpc.method)) return rpcError(request, rpc.id, -32601, 'METHOD_NOT_FOUND', modern ? 404 : 200);
   try {

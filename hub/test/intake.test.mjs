@@ -5,7 +5,7 @@ import { Miniflare } from 'miniflare';
 import { createToken, hashToken, manageToken } from '../src/auth.ts';
 import { confirmLesson, listEvents, listIntake, reportFailure, submitLesson, transitionIntake } from '../src/intake.ts';
 
-const MIGRATION = (await Promise.all(['0001_intake.sql', '0002_list_indexes.sql']
+const MIGRATION = (await Promise.all(['0001_intake.sql', '0002_list_indexes.sql', '0003_find_lesson.sql']
   .map(name => readFile(new URL(`../migrations/${name}`, import.meta.url), 'utf8')))).join(';\n');
 const NOW = Math.floor(Date.now() / 1000);
 const DAY = Math.floor(NOW / 86400);
@@ -539,4 +539,15 @@ test('operator list queries read through indexes, never a full events or intake 
     if (sql.includes('FROM events') && args.includes('confirm')) assert.ok(plan.some(d => /events_kind/.test(d)), plan.join(' | '));
     if (sql.includes('FROM intake') && args.includes('pending')) assert.ok(plan.some(d => /intake_queue/.test(d)), plan.join(' | '));
   }
+});
+
+test('rejecting or publishing an intake erases error_line and, on reject, distinct_from', async t => {
+  const { db, operator } = await setup(t);
+  const { ctx } = await submitContext(db, operator);
+  const made = await submitLesson(submitInput({ kind: 'lesson', error_line: 'Error: boom', distinct_from: undefined }), ctx);
+  await db.prepare("UPDATE intake SET distinct_from = ?1 WHERE id = ?2").bind('{"note_ids":["failure/a"],"reason":"other cause"}', made.intake_id).run();
+  const row = () => db.prepare('SELECT error_line, distinct_from, body FROM intake WHERE id = ?1').bind(made.intake_id).first();
+  assert.equal((await row()).error_line, 'Error: boom');
+  await transitionIntake({ action: 'reject', intake_id: made.intake_id, reason_code: 'identifier' }, operator);
+  assert.deepEqual(await row(), { error_line: null, distinct_from: null, body: null });
 });

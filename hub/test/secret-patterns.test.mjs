@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
 import { hashToken } from '../src/auth.ts';
 
-const MIGRATION = await readFile(new URL('../migrations/0001_intake.sql', import.meta.url), 'utf8');
+const MIGRATION = (await Promise.all(['0001_intake.sql', '0003_find_lesson.sql'].map(name => readFile(new URL(`../migrations/${name}`, import.meta.url), 'utf8')))).join(';\n');
 const NOW = Math.floor(Date.now() / 1000);
 // Match verify_hub.py:assemble; samples are assembled only in memory.
 const CORPUS = JSON.parse(await readFile(new URL('../../tests/fixtures/hub/secrets-corpus.json', import.meta.url), 'utf8'));

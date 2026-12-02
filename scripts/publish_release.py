@@ -46,6 +46,8 @@ AUDIENCE_URI = {"personal": hub_contracts.URI_PREFIX, "public": hub_contracts.UR
 SHARED_AUDIENCES = ("public", "company")
 GRADES = ("stable", "trial")
 LOCAL_FILES = {"inventory.json", "inventory.release.json", ".portwright-build"}
+# Digest-bound release files without a resource URI: one lookup file per service.
+LESSON_INDEX_PREFIX = "lesson-index/"
 COMMIT_RE = re.compile(r"[a-f0-9]{40}")
 SEGMENT_RE = re.compile(r"[A-Za-z0-9._~-]+")
 DIGEST_RE = re.compile(r"sha256:[a-f0-9]{64}")
@@ -341,11 +343,11 @@ def build_inventory(manifest: dict, objects: dict[str, bytes], commit: str, *, a
                 skill["grade"] = builder_skill["grade"]
             skill["note_refs"] = builder_skill.get("note_refs", [])
         skills.append(skill)
-    for relative in sorted(path for path in objects if "/" not in path):
+    for relative in sorted(path for path in objects if "/" not in path or path.startswith(LESSON_INDEX_PREFIX)):
         data = objects[relative]
         files.append({"path": relative, "digest": sha(data), "size": len(data)})
     for relative in objects:
-        if "/" in relative and not any(relative.startswith(root) for root in roots):
+        if "/" in relative and not relative.startswith(LESSON_INDEX_PREFIX) and not any(relative.startswith(root) for root in roots):
             raise SystemExit(f"bundle file outside every skill root: {relative}")
         if sum(relative.startswith(root) for root in roots) > 1:
             raise SystemExit(f"bundle file under nested skill roots: {relative}")

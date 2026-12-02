@@ -1,0 +1,613 @@
+{
+ "schema_version": 1,
+ "floor": 0.6,
+ "min_tokens": 3,
+ "signatures": [
+  {
+   "name": "plain",
+   "input": "Error: connect ECONNREFUSED 127.0.0.1:5432",
+   "normalized": "error: connect econnrefused 127.0.0.1:<n>",
+   "signature": "sig1:34a3ac6a58ea8a96"
+  },
+  {
+   "name": "status-code-kept",
+   "input": "HTTP 403 Forbidden: missing scope",
+   "normalized": "http 403 forbidden: missing scope",
+   "signature": "sig1:cc595a889d1a5020"
+  },
+  {
+   "name": "four-digit-number",
+   "input": "listen EADDRINUSE: address already in use :::3000 pid 12345",
+   "normalized": "listen eaddrinuse: address already in use :::<n> pid <n>",
+   "signature": "sig1:dbaedff2ac6b0319"
+  },
+  {
+   "name": "short-number-kept",
+   "input": "retry 3 of 5 failed with code E1234",
+   "normalized": "retry 3 of 5 failed with code e1234",
+   "signature": "sig1:4777e12b363d95df"
+  },
+  {
+   "name": "error-code-kept",
+   "input": "npm ERR! code ERR_SOCKET_TIMEOUT",
+   "normalized": "npm err! code err_socket_timeout",
+   "signature": "sig1:4f7b4a9b09df5f0b"
+  },
+  {
+   "name": "url",
+   "input": "fetch failed for https://api.example.com/v1/items?id=7&x=y, retrying",
+   "normalized": "fetch failed for <url>, retrying",
+   "signature": "sig1:10f451f1e0d4a17e"
+  },
+  {
+   "name": "url-trailing-punct",
+   "input": "see (http://example.com/docs).",
+   "normalized": "see (<url>).",
+   "signature": "sig1:5b9d9529a10dff03"
+  },
+  {
+   "name": "uuid",
+   "input": "No such deployment 3f2b8c1e-9a4d-4e7b-8c21-0a1b2c3d4e5f in project",
+   "normalized": "no such deployment <uuid> in project",
+   "signature": "sig1:83bfb0b4964d13ab"
+  },
+  {
+   "name": "uuid-upper",
+   "input": "No such deployment 3F2B8C1E-9A4D-4E7B-8C21-0A1B2C3D4E5F",
+   "normalized": "no such deployment <uuid>",
+   "signature": "sig1:5d1bd2a516061721"
+  },
+  {
+   "name": "home-tilde",
+   "input": "ENOENT: no such file or directory, open '~/projects/app/.env'",
+   "normalized": "enoent: no such file or directory, open '<home>/projects/app/.env'",
+   "signature": "sig1:5812f1ad3476bf17"
+  },
+  {
+   "name": "home-users",
+   "input": "ENOENT: open ~/projects/app/.env",
+   "normalized": "enoent: open <home>/projects/app/.env",
+   "signature": "sig1:8bfdee29ca7608e2"
+  },
+  {
+   "name": "home-linux",
+   "input": "cannot read ~/.config/tool/config.json",
+   "normalized": "cannot read <home>/.config/tool/config.json",
+   "signature": "sig1:b39f878c06528d83"
+  },
+  {
+   "name": "home-windows",
+   "input": "ENOENT C:\\Users\\Carol\\AppData\\Roaming\\tool\\cfg.json",
+   "normalized": "enoent <home>\\appdata\\roaming\\tool\\cfg.json",
+   "signature": "sig1:d6959d32cd387125"
+  },
+  {
+   "name": "non-home-users-path",
+   "input": "open /var/users/shared/cache",
+   "normalized": "open /var/users/shared/cache",
+   "signature": "sig1:55aa7dc835683304"
+  },
+  {
+   "name": "hex-0x",
+   "input": "segfault at 0x7ffee4b3c8a0 ip 0x00007f",
+   "normalized": "segfault at <hex> ip <hex>",
+   "signature": "sig1:0fe8c24e0b47860f"
+  },
+  {
+   "name": "hex-bare",
+   "input": "commit deadbeef12 not found; sha a1b2c3d4e5f60718",
+   "normalized": "commit <hex> not found; sha <hex>",
+   "signature": "sig1:301d5c713850f4a2"
+  },
+  {
+   "name": "hex-letters-only-kept",
+   "input": "token deadbeef rejected",
+   "normalized": "token deadbeef rejected",
+   "signature": "sig1:9472e4b9ccaeca4a"
+  },
+  {
+   "name": "hex-digits-only",
+   "input": "id 12345678 rejected",
+   "normalized": "id <n> rejected",
+   "signature": "sig1:46a0718e9e8b5f1e"
+  },
+  {
+   "name": "digits-in-word-kept",
+   "input": "build xyz12345 failed on v2.3.1 line 12",
+   "normalized": "build xyz12345 failed on v2.3.1 line 12",
+   "signature": "sig1:3aaee11e012eeae3"
+  },
+  {
+   "name": "hex-rule-on-word",
+   "input": "build abc12345 failed",
+   "normalized": "build <hex> failed",
+   "signature": "sig1:1f1195a7dcb0312d"
+  },
+  {
+   "name": "quoted-names-and-flags",
+   "input": "unknown option '--max-old-space-size' for \"node\"",
+   "normalized": "unknown option '--max-old-space-size' for \"node\"",
+   "signature": "sig1:565eafb135eda289"
+  },
+  {
+   "name": "backticks",
+   "input": "`npm install` exited with code 1",
+   "normalized": "npm install exited with code 1",
+   "signature": "sig1:75a251773ae8ff52"
+  },
+  {
+   "name": "whitespace",
+   "input": "  too    many\t\tspaces  ",
+   "normalized": "too many spaces",
+   "signature": "sig1:47a7f233b9b6a9b4"
+  },
+  {
+   "name": "empty",
+   "input": "",
+   "normalized": "",
+   "signature": null
+  },
+  {
+   "name": "placeholders-only",
+   "input": "12345 0xdeadbeef",
+   "normalized": "<n> <hex>",
+   "signature": null
+  },
+  {
+   "name": "url-only",
+   "input": "https://example.com/a/b",
+   "normalized": "<url>",
+   "signature": null
+  },
+  {
+   "name": "unicode-nfkc-fullwidth",
+   "input": "ｅｒｒｏｒ １２３４５ ＥＣＯＮＮＲＥＦＵＳＥＤ",
+   "normalized": "error <n> econnrefused",
+   "signature": "sig1:2c5eb45caa41c05e"
+  },
+  {
+   "name": "unicode-ligature",
+   "input": "ﬁle ﬂag not ﬁnd",
+   "normalized": "file flag not find",
+   "signature": "sig1:c5a1b010a0a9bdcd"
+  },
+  {
+   "name": "unicode-turkish-dotted-i",
+   "input": "İstanbul bağlantı hatası",
+   "normalized": "i̇stanbul bağlantı hatası",
+   "signature": "sig1:a8cbe8221286839b"
+  },
+  {
+   "name": "unicode-final-sigma",
+   "input": "ΟΔΟΣ ΣΦΑΛΜΑ",
+   "normalized": "οδος σφαλμα",
+   "signature": "sig1:76713188dd9419a2"
+  },
+  {
+   "name": "unicode-sharp-s",
+   "input": "STRASSE nicht gefunden: Straße",
+   "normalized": "strasse nicht gefunden: straße",
+   "signature": "sig1:e553d61229a96797"
+  },
+  {
+   "name": "unicode-korean",
+   "input": "빌드 실패: 환경변수 DATABASE_URL 을(를) 찾을 수 없음 (코드 40412)",
+   "normalized": "빌드 실패: 환경변수 database_url 을(를) 찾을 수 없음 (코드 <n>)",
+   "signature": "sig1:b71b92a7b7c2a706"
+  },
+  {
+   "name": "unicode-fullwidth-colon",
+   "input": "ＥＲＲ：ｔｉｍｅｏｕｔ",
+   "normalized": "err:timeout",
+   "signature": "sig1:f8d519440041d91f"
+  },
+  {
+   "name": "unicode-superscript",
+   "input": "x² overflow 10⁵ items",
+   "normalized": "x2 overflow 105 items",
+   "signature": "sig1:9bd148b9083f805a"
+  },
+  {
+   "name": "unicode-greek-capital",
+   "input": "Ǆ ǅ ǆ",
+   "normalized": "dž dž dž",
+   "signature": "sig1:baa29dfc62ea2888"
+  }
+ ],
+ "extraction": [
+  {
+   "name": "korean-section",
+   "note": "## 무엇을 시도했나\n배포를 시도했다.\n\n## 어떤 에러가 났나\n\nError: build failed (E42)\n두번째 줄\n\n## 진짜 원인\nscope 누락",
+   "error_line": "Error: build failed (E42)"
+  },
+  {
+   "name": "english-section",
+   "note": "# Lesson\n## What failed\nx\n## Error message\n\nECONNRESET while uploading\n## Root cause\ny",
+   "error_line": "ECONNRESET while uploading"
+  },
+  {
+   "name": "fence-skipped-for-prose",
+   "note": "## Error\n```\nfenced first\n```\nProse line after the fence\n## Root cause\nz",
+   "error_line": "Prose line after the fence"
+  },
+  {
+   "name": "first-line-in-fence",
+   "note": "## Error\n```text\nError: boom 500\nmore\n```\n\n## Root cause\nz",
+   "error_line": "Error: boom 500"
+  },
+  {
+   "name": "fence-hash-not-heading",
+   "note": "## Error\n```\n# not a heading\n```\n## Root cause\nz",
+   "error_line": "# not a heading"
+  },
+  {
+   "name": "root-cause-heading-excluded",
+   "note": "## Root cause of the error\nonly this\n## Fix\nf",
+   "error_line": null
+  },
+  {
+   "name": "no-error-section",
+   "note": "## Notes\nnothing",
+   "error_line": null
+  },
+  {
+   "name": "frontmatter-wins",
+   "note": "---\nerror_line: declared line\n---\n## Error\nfrom section",
+   "error_line": "declared line"
+  },
+  {
+   "name": "empty-section",
+   "note": "## Error\n\n## Root cause\nx",
+   "error_line": null
+  },
+  {
+   "name": "truncate-cp-boundary",
+   "note": "## Error\n가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+   "error_line": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+  },
+  {
+   "name": "fm-quoted-json",
+   "note": "---\nservice: x\nerror_line: \"Error: \\\"quoted\\\" failed\"\n---\n## Error\nignored",
+   "error_line": "Error: \"quoted\" failed"
+  },
+  {
+   "name": "fm-plain-comment",
+   "note": "---\nservice: x\nerror_line: plain line # not part\n---\n## Error\nignored",
+   "error_line": "plain line"
+  },
+  {
+   "name": "fm-empty-falls-back",
+   "note": "---\nservice: x\nerror_line: \n---\n## Error\nfrom section",
+   "error_line": "from section"
+  },
+  {
+   "name": "crlf",
+   "note": "## Error\r\nwindows line\r\n## Root cause\r\nx",
+   "error_line": "windows line"
+  },
+  {
+   "name": "declared-line-with-unicode-separator",
+   "note": "---\nerror_line: \"first second\"\n---\n## Error\n\nother\n",
+   "error_line": "first second"
+  }
+ ],
+ "similarity": [
+  {
+   "name": "identical-tokens",
+   "query": "Error: connect ECONNREFUSED 127.0.0.1:5432",
+   "entry": "Error: connect ECONNREFUSED 127.0.0.1:5432 while migrating",
+   "query_terms": [
+    "0",
+    "0 0",
+    "0 1",
+    "1",
+    "127",
+    "127 0",
+    "connect",
+    "connect econnrefused",
+    "econnrefused",
+    "econnrefused 127",
+    "error",
+    "error connect"
+   ],
+   "entry_terms": [
+    "0",
+    "0 0",
+    "0 1",
+    "1",
+    "1 while",
+    "127",
+    "127 0",
+    "connect",
+    "connect econnrefused",
+    "econnrefused",
+    "econnrefused 127",
+    "error",
+    "error connect",
+    "migrating",
+    "while",
+    "while migrating"
+   ],
+   "score": 1.0,
+   "tokens": 7
+  },
+  {
+   "name": "reworded",
+   "query": "connect ECONNREFUSED 127.0.0.1:5432 error",
+   "entry": "Error: connect ECONNREFUSED 127.0.0.1:5432 while migrating",
+   "query_terms": [
+    "0",
+    "0 0",
+    "0 1",
+    "1",
+    "1 error",
+    "127",
+    "127 0",
+    "connect",
+    "connect econnrefused",
+    "econnrefused",
+    "econnrefused 127",
+    "error"
+   ],
+   "entry_terms": [
+    "0",
+    "0 0",
+    "0 1",
+    "1",
+    "1 while",
+    "127",
+    "127 0",
+    "connect",
+    "connect econnrefused",
+    "econnrefused",
+    "econnrefused 127",
+    "error",
+    "error connect",
+    "migrating",
+    "while",
+    "while migrating"
+   ],
+   "score": 0.9167,
+   "tokens": 7
+  },
+  {
+   "name": "unrelated",
+   "query": "permission denied writing cache",
+   "entry": "Error: connect ECONNREFUSED 127.0.0.1:5432",
+   "query_terms": [
+    "cache",
+    "denied",
+    "denied writing",
+    "permission",
+    "permission denied",
+    "writing",
+    "writing cache"
+   ],
+   "entry_terms": [
+    "0",
+    "0 0",
+    "0 1",
+    "1",
+    "127",
+    "127 0",
+    "connect",
+    "connect econnrefused",
+    "econnrefused",
+    "econnrefused 127",
+    "error",
+    "error connect"
+   ],
+   "score": 0.0,
+   "tokens": 4
+  },
+  {
+   "name": "underscore-kept",
+   "query": "npm ERR! code ERR_SOCKET_TIMEOUT now",
+   "entry": "npm ERR! code ERR_SOCKET_TIMEOUT",
+   "query_terms": [
+    "code",
+    "code err_socket_timeout",
+    "err",
+    "err code",
+    "err_socket_timeout",
+    "err_socket_timeout now",
+    "now",
+    "npm",
+    "npm err"
+   ],
+   "entry_terms": [
+    "code",
+    "code err_socket_timeout",
+    "err",
+    "err code",
+    "err_socket_timeout",
+    "npm",
+    "npm err"
+   ],
+   "score": 0.7778,
+   "tokens": 5
+  },
+  {
+   "name": "placeholder-excluded",
+   "query": "timeout after 12345 ms on https://x.io/a retry",
+   "entry": "timeout after 99999 ms on https://y.io/b retry",
+   "query_terms": [
+    "after",
+    "after ms",
+    "ms",
+    "ms on",
+    "on",
+    "on retry",
+    "retry",
+    "timeout",
+    "timeout after"
+   ],
+   "entry_terms": [
+    "after",
+    "after ms",
+    "ms",
+    "ms on",
+    "on",
+    "on retry",
+    "retry",
+    "timeout",
+    "timeout after"
+   ],
+   "score": 1.0,
+   "tokens": 5
+  },
+  {
+   "name": "too-few-tokens",
+   "query": "boom now",
+   "entry": "boom now and then again later",
+   "query_terms": [
+    "boom",
+    "boom now",
+    "now"
+   ],
+   "entry_terms": [
+    "again",
+    "again later",
+    "and",
+    "and then",
+    "boom",
+    "boom now",
+    "later",
+    "now",
+    "now and",
+    "then",
+    "then again"
+   ],
+   "score": 1.0,
+   "tokens": 2
+  },
+  {
+   "name": "bigram-order",
+   "query": "a b c d",
+   "entry": "d c b a",
+   "query_terms": [
+    "a",
+    "a b",
+    "b",
+    "b c",
+    "c",
+    "c d",
+    "d"
+   ],
+   "entry_terms": [
+    "a",
+    "b",
+    "b a",
+    "c",
+    "c b",
+    "d",
+    "d c"
+   ],
+   "score": 0.5714,
+   "tokens": 4
+  },
+  {
+   "name": "partial",
+   "query": "failed to resolve module react-dom today",
+   "entry": "failed to resolve module react",
+   "query_terms": [
+    "dom",
+    "dom today",
+    "failed",
+    "failed to",
+    "module",
+    "module react",
+    "react",
+    "react dom",
+    "resolve",
+    "resolve module",
+    "to",
+    "to resolve",
+    "today"
+   ],
+   "entry_terms": [
+    "failed",
+    "failed to",
+    "module",
+    "module react",
+    "react",
+    "resolve",
+    "resolve module",
+    "to",
+    "to resolve"
+   ],
+   "score": 0.6923,
+   "tokens": 7
+  },
+  {
+   "name": "unicode-korean",
+   "query": "빌드 실패 환경변수 찾을 수 없음 확인",
+   "entry": "빌드 실패: 환경변수 DATABASE_URL 을(를) 찾을 수 없음",
+   "query_terms": [
+    "빌드",
+    "빌드 실패",
+    "수",
+    "수 없음",
+    "실패",
+    "실패 환경변수",
+    "없음",
+    "없음 확인",
+    "찾을",
+    "찾을 수",
+    "확인",
+    "환경변수",
+    "환경변수 찾을"
+   ],
+   "entry_terms": [
+    "database_url",
+    "database_url 을",
+    "를",
+    "를 찾을",
+    "빌드",
+    "빌드 실패",
+    "수",
+    "수 없음",
+    "실패",
+    "실패 환경변수",
+    "없음",
+    "을",
+    "을 를",
+    "찾을",
+    "찾을 수",
+    "환경변수",
+    "환경변수 database_url"
+   ],
+   "score": 0.7692,
+   "tokens": 7
+  },
+  {
+   "name": "case-insensitive",
+   "query": "FAILED TO RESOLVE MODULE REACT",
+   "entry": "failed to resolve module react",
+   "query_terms": [
+    "failed",
+    "failed to",
+    "module",
+    "module react",
+    "react",
+    "resolve",
+    "resolve module",
+    "to",
+    "to resolve"
+   ],
+   "entry_terms": [
+    "failed",
+    "failed to",
+    "module",
+    "module react",
+    "react",
+    "resolve",
+    "resolve module",
+    "to",
+    "to resolve"
+   ],
+   "score": 1.0,
+   "tokens": 5
+  }
+ ]
+}

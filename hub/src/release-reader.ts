@@ -1,10 +1,12 @@
 import { assertCommit, assertDigest, readCurrent, readVerifiedObject, releaseKey, ReleaseError, sha256 } from "./r2-objects.ts";
 import type { FileDigest, ReleaseIdentity } from "./r2-objects.ts";
 import { readRecalls } from "./recalls.ts";
+import { parseLessonIndex } from "./lesson-find.ts";
+import type { LessonIndex } from "./lesson-find.ts";
 
 export type NoteRef = { note_id: string; revision: string };
 export type NoteEntry = NoteRef & { kind: "procedure" | "lesson"; service_id: string; grade: "trial" | "stable"; path: string; uri: string; file_digest: string; size: number };
-export type NoteIndex = { schema_version: 1; audience: "public" | "company"; commit: string; notes: NoteEntry[] };
+export type NoteIndex = { schema_version: 1; audience: "public" | "company"; commit: string; notes: NoteEntry[]; lesson_index?: { dir: "lesson-index" } };
 export type SkillResource = FileDigest & { uri: string };
 export type SkillEntry = { uri: string; frontmatter: Record<string, unknown> & { name: string; description: string }; resources: SkillResource[]; grade?: "trial" | "stable"; note_refs?: NoteRef[]; origin?: "code" };
 export type ReleaseFile = FileDigest & { path: string; uri?: string };
@@ -19,6 +21,8 @@ export type ReleaseInventory = {
   aliases: Record<string, string>;
 };
 export type Snapshot = { identity: ReleaseIdentity; inventory: ReleaseInventory; files: Map<string, ReleaseFile>; noteIndex?: NoteIndex; visibleNotes: NoteEntry[]; includeTrial?: boolean; recalled?: Set<string>; recalledUris?: Set<string> };
+
+const LESSON_INDEX_PATH = /^lesson-index\/[a-z0-9][a-z0-9._-]*\.json$/;
 
 export function canonicalUri(uri: unknown): string {
   if (typeof uri !== "string" || /%2e|%2f|%5c|%00/i.test(uri) || uri.includes("\\")) throw new ReleaseError("Invalid skill URI", 400);
@@ -49,7 +53,8 @@ export function parseInventory(text: string, identity: ReleaseIdentity, audience
     assertDigest(file);
     releaseKey(identity.commit, file.path);
     if (paths.has(file.path) || ["inventory.json", "complete.json"].includes(file.path)) throw new ReleaseError("Duplicate or reserved inventory path");
-    if (inventory.schema_version === 2 && (file.path.startsWith("personal/") || file.path.startsWith("_private/") || (file.path !== "release.json" && file.path !== "note-index.json" && !/^(stable|trial|code)\//.test(file.path)))) throw new ReleaseError("Invalid shared release path");
+    if (inventory.schema_version === 2 && (file.path.startsWith("personal/") || file.path.startsWith("_private/") || (file.path !== "release.json" && file.path !== "note-index.json" && !/^(stable|trial|code)\//.test(file.path) && !LESSON_INDEX_PATH.test(file.path)))) throw new ReleaseError("Invalid shared release path");
+    if (LESSON_INDEX_PATH.test(file.path) && file.uri !== undefined) throw new ReleaseError("Lesson index files carry no resource URI");
     paths.add(file.path);
     if (file.uri !== undefined) {
       canonicalUri(file.uri);
@@ -118,6 +123,7 @@ export function validateNoteIndex(snapshot: Snapshot, index: NoteIndex): void {
     if (!file || !skill || !skill.resources.some(r => r.uri === note.uri) || file.path !== note.path || file.digest !== note.file_digest || file.size !== note.size || !note.path.startsWith(`${note.grade}/${note.service_id}/notes/`) || !note.uri.startsWith(skill.uri.slice(0, -8) + "notes/")) throw new ReleaseError("Note index path or grade membership differs");
   }
   if (found.size !== refs.size) throw new ReleaseError("Note index reference set differs");
+  if (index.lesson_index !== undefined && (typeof index.lesson_index !== "object" || index.lesson_index === null || index.lesson_index.dir !== "lesson-index" || Object.keys(index.lesson_index).length !== 1)) throw new ReleaseError("Invalid lesson index pointer");
   snapshot.noteIndex = index;
   snapshot.visibleNotes = index.notes;
 }
@@ -229,4 +235,29 @@ export function readDirectory(snapshot: Snapshot, uri: string): Array<{ uri: str
   }
   if (!children.size) throw new ReleaseError("Unknown directory URI in this release", 404);
   return [...children.values()].sort((a, b) => a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : 0);
+}
+
+let lessonCache = { commit: "", files: new Map<string, LessonIndex | null>() };
+
+/** The per-service lesson index of this snapshot, or null when the release has none. Cached per release. */
+export async function readLessonIndex(bucket: R2Bucket, snapshot: Snapshot, serviceId: string): Promise<LessonIndex | null> {
+  if (!snapshot.noteIndex?.lesson_index) return null;
+  const path = `lesson-index/${serviceId}.json`;
+  const file = snapshot.inventory.files.find(f => f.path === path);
+  if (!file) return null;
+  const commit = snapshot.identity.commit;
+  if (lessonCache.commit !== commit) lessonCache = { commit, files: new Map() };
+  const cached = lessonCache.files.get(serviceId);
+  if (cached !== undefined) return cached;
+  let index: LessonIndex;
+  try {
+    index = parseLessonIndex(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await readVerifiedObject(bucket, releaseKey(commit, path), file))), serviceId, commit);
+  } catch (error) {
+    if (error instanceof ReleaseError) throw error;
+    throw new ReleaseError("Invalid lesson index");
+  }
+  const live = new Set(snapshot.noteIndex.notes.filter(n => n.kind === "lesson" && n.service_id === serviceId).map(n => `${n.note_id}\0${n.revision}\0${n.grade}`));
+  if (![...index.entries, ...Object.values(index.by_signature).flat()].every(e => live.has(`${e.note_id}\0${e.revision}\0${e.grade}`))) throw new ReleaseError("Lesson index entry is not a note of this release");
+  lessonCache.files.set(serviceId, index);
+  return index;
 }

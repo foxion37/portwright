@@ -26,6 +26,11 @@
       "type": "string",
       "description": "Service/MCP version at the time — distrust the lesson if the version moved."
     },
+    "error_line": {
+      "type": "string",
+      "maxLength": 300,
+      "description": "Optional. One line, at most 300 UTF-8 bytes (JSON Schema counts characters; the Hub enforces bytes): the error as it appeared, which shared-Lesson lookup searches with. Absent, the Hub extracts the first non-empty line of the error section, else the first line inside its first fence."
+    },
     "status": {
       "type": "string",
       "enum": [

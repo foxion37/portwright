@@ -1,5 +1,8 @@
 import { assertPlainObject, canonicalJson, HubError, requireScope, sha256Hex } from "./auth.ts";
 import type { DbContext } from "./auth.ts";
+import { hasSecret } from "./screen.ts";
+import { MAX_REASON_BYTES, extractErrorLine, lineIssue, noteServiceVersion, signature } from "./lesson-find.ts";
+import { bumpStat } from "./find.ts";
 
 const SERVICE_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -18,7 +21,14 @@ export type SubmitInput = {
   request_id: string; service_id: string; kind: "procedure" | "lesson";
   body: string; doc_url: string; success_evidence: Evidence;
   note_id?: string; expected_revision?: string;
+  error_line?: string; distinct_from?: DistinctFrom;
 };
+export type DistinctFrom = { note_ids: string[]; reason: string };
+/** Refused at once: live Lessons of this service and version already have this error line. */
+export class DuplicateCandidateError extends HubError {
+  readonly note_ids: string[];
+  constructor(note_ids: string[]) { super("DUPLICATE_CANDIDATE"); this.note_ids = note_ids; }
+}
 export type SubmitReceipt = { intake_id: string; state: string; duplicate: boolean };
 export type ConfirmInput = { note_id: string; revision: string; success_evidence: Evidence };
 export type ConfirmReceipt = {
@@ -31,6 +41,7 @@ export type IntakeItem = {
   id: string; token_hash: string; lineage_id: string; request_id: string; request_digest: string;
   kind: string; service_id: string; target_note_id: string | null; expected_revision: string | null;
   body: string | null; doc_url: string | null; success_evidence: Evidence | null;
+  error_line: string | null; distinct_from: DistinctFrom | null;
   state: string; reason_code: string | null; note_id: string | null; revision: string | null;
   gate_digest: string | null; commit_sha: string | null; published_commit: string | null;
   created: number; updated: number; day: number; eligible: boolean;
@@ -177,8 +188,8 @@ async function requireLiveToken(db: D1Database, hash: string, org: string, now: 
 
 const SUBMIT_SQL =
   "INSERT INTO intake " +
-  "(id, token_hash, lineage_id, request_id, request_digest, kind, service_id, target_note_id, expected_revision, body, doc_url, success_evidence, created, updated, day) " +
-  "SELECT ?1, t.hash, t.lineage_id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12 " +
+  "(id, token_hash, lineage_id, request_id, request_digest, kind, service_id, target_note_id, expected_revision, body, doc_url, success_evidence, created, updated, day, error_line, distinct_from) " +
+  "SELECT ?1, t.hash, t.lineage_id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?15, ?16 " +
   "FROM tokens AS t WHERE t.hash = ?13 AND t.org = ?14 " +
   "AND t.scope IN ('submit','operator') AND t.revoked = 0 AND t.expires > ?11 " +
   "AND (SELECT count(*) FROM intake WHERE token_hash = t.hash AND day = ?12) " +
@@ -186,9 +197,38 @@ const SUBMIT_SQL =
   "AND (SELECT count(*) FROM intake WHERE state IN ('pending','held','committed')) < 1000 " +
   "ON CONFLICT(lineage_id, request_id) DO NOTHING RETURNING id";
 
+/** distinct_from: exactly {note_ids: unique note ids, reason: one line}; the whole field is screened before anything is stored. */
+function assertDistinctFrom(value: unknown): DistinctFrom {
+  const field = assertPlainObject(value, ["note_ids", "reason"]);
+  if (!Array.isArray(field.note_ids) || field.note_ids.length < 1 || field.note_ids.length > 20) throw invalid();
+  const noteIds = field.note_ids.map(assertNoteId);
+  if (new Set(noteIds).size !== noteIds.length || lineIssue(field.reason, MAX_REASON_BYTES)) throw invalid();
+  const result = { note_ids: [...noteIds].sort(), reason: (field.reason as string).trim() };
+  if (hasSecret(canonicalJson(value)) || hasSecret(result.reason)) throw new HubError("SECRET_REJECTED");
+  return result;
+}
+
+/** Exact-signature duplicates among live Lessons of the same service and version (both absent counts as same). */
+async function exactMatches(input: { serviceId: string; body: string; errorLine: string | null }, context: DbContext): Promise<string[]> {
+  if (!context.exactLessons) return [];
+  const line = input.errorLine ?? extractErrorLine(input.body);
+  const sig = line ? await signature(line) : null;
+  if (sig === null) return [];
+  const version = noteServiceVersion(input.body);
+  const live = await context.exactLessons(input.serviceId, sig);
+  return [...new Set(live.filter(entry => entry.service_version === version).map(entry => entry.note_id))].sort();
+}
+
 export async function submitLesson(input: SubmitInput, context: DbContext): Promise<SubmitReceipt> {
   requireScope(context, ["submit", "operator"]);
-  const params = assertPlainObject(input, ["request_id", "service_id", "kind", "body", "doc_url", "success_evidence", "note_id", "expected_revision"]);
+  const params = assertPlainObject(input, ["request_id", "service_id", "kind", "body", "doc_url", "success_evidence", "note_id", "expected_revision", "error_line", "distinct_from"]);
+  let errorLine: string | null = null;
+  if (params.error_line !== undefined) {
+    if (lineIssue(params.error_line)) throw invalid();
+    if (hasSecret(params.error_line as string)) throw new HubError("SECRET_REJECTED");
+    errorLine = (params.error_line as string).trim();
+  }
+  const distinctFrom = params.distinct_from === undefined ? null : assertDistinctFrom(params.distinct_from);
   const requestId = assertUuid(params.request_id);
   const serviceId = assertServiceId(params.service_id);
   if (params.kind !== "procedure" && params.kind !== "lesson") throw invalid();
@@ -198,18 +238,34 @@ export async function submitLesson(input: SubmitInput, context: DbContext): Prom
   const noteId = params.note_id === undefined ? null : assertNoteId(params.note_id);
   const expectedRevision = params.expected_revision === undefined ? null : assertRevision(params.expected_revision);
   if ((noteId === null) !== (expectedRevision === null)) throw invalid();
+  if (distinctFrom !== null && (noteId !== null || params.kind !== "lesson")) throw invalid();
   const requestDigest = await sha256Hex(canonicalJson({
     service_id: serviceId, kind: params.kind, body, doc_url: docUrl, success_evidence: evidence,
     note_id: noteId, expected_revision: expectedRevision,
+    ...(errorLine === null ? {} : { error_line: errorLine }), ...(distinctFrom === null ? {} : { distinct_from: distinctFrom }),
   }));
   const now = unixNow();
   const day = Math.floor(now / 86400);
   const id = crypto.randomUUID();
   const db = context.db;
+  if (params.kind === "lesson" && noteId === null) {
+    // A retry of an accepted request is answered from its row below; only a new request is checked.
+    const retry = await db.prepare("SELECT 1 FROM intake WHERE lineage_id = ?1 AND request_id = ?2").bind(context.auth.lineage_id, requestId).first();
+    if (!retry) {
+      const matches = await exactMatches({ serviceId, body, errorLine }, context);
+      if (distinctFrom !== null && matches.length === 0) throw invalid();
+      if (matches.length > 0) {
+        if (distinctFrom === null) { await bumpStat(db, "duplicate_refusals", day); throw new DuplicateCandidateError(matches); }
+        if (distinctFrom.note_ids.length !== matches.length || distinctFrom.note_ids.some((noteIdValue, i) => noteIdValue !== matches[i])) throw invalid();
+      }
+    }
+  }
   const inserted = await returningId(db, SUBMIT_SQL, [
     id, requestId, requestDigest, params.kind, serviceId, noteId, expectedRevision,
     body, docUrl, JSON.stringify(evidence), now, day, context.auth.hash, context.org,
+    errorLine, distinctFrom === null ? null : canonicalJson(distinctFrom),
   ]);
+  if (inserted && distinctFrom !== null) await bumpStat(db, "distinct_accepted", day);
   if (inserted) return { intake_id: id, state: "pending", duplicate: false };
   const existing = await db.prepare("SELECT id, request_digest, state FROM intake WHERE lineage_id = ?1 AND request_id = ?2")
     .bind(context.auth.lineage_id, requestId).first<{ id: string; request_digest: string; state: string }>();
@@ -380,7 +436,7 @@ export async function listIntake(input: { state?: string; after?: string; limit?
   if (cursor) { binds.push(cursor.created, cursor.id); where.push(`(i.created > ?${binds.length - 1} OR (i.created = ?${binds.length - 1} AND i.id > ?${binds.length}))`); }
   binds.push(limit + 1);
   const rows = await context.db.prepare(
-    "SELECT i.id, i.token_hash, i.lineage_id, i.request_id, i.request_digest, i.kind, i.service_id, i.target_note_id, i.expected_revision, i.body, i.doc_url, i.success_evidence, i.state, i.reason_code, i.note_id, i.revision, i.gate_digest, i.commit_sha, i.published_commit, i.created, i.updated, i.day, " +
+    "SELECT i.id, i.token_hash, i.lineage_id, i.request_id, i.request_digest, i.kind, i.service_id, i.target_note_id, i.expected_revision, i.body, i.doc_url, i.success_evidence, i.error_line, i.distinct_from, i.state, i.reason_code, i.note_id, i.revision, i.gate_digest, i.commit_sha, i.published_commit, i.created, i.updated, i.day, " +
     "EXISTS(SELECT 1 FROM tokens t WHERE t.hash = i.token_hash AND t.org = ?1 AND t.revoked = 0 AND t.expires > ?2) AS eligible " +
     `FROM intake AS i WHERE ${where.join(" AND ")} ORDER BY i.created, i.id LIMIT ?${binds.length}`,
   ).bind(...binds)
@@ -393,6 +449,8 @@ export async function listIntake(input: { state?: string; after?: string; limit?
     target_note_id: (row.target_note_id as string | null) ?? null, expected_revision: (row.expected_revision as string | null) ?? null,
     body: (row.body as string | null) ?? null, doc_url: (row.doc_url as string | null) ?? null,
     success_evidence: row.success_evidence ? JSON.parse(row.success_evidence as string) as Evidence : null,
+    error_line: (row.error_line as string | null) ?? null,
+    distinct_from: row.distinct_from ? JSON.parse(row.distinct_from as string) as DistinctFrom : null,
     state: row.state as string, reason_code: (row.reason_code as string | null) ?? null,
     note_id: (row.note_id as string | null) ?? null, revision: (row.revision as string | null) ?? null,
     gate_digest: (row.gate_digest as string | null) ?? null, commit_sha: (row.commit_sha as string | null) ?? null,
@@ -491,7 +549,7 @@ export async function transitionIntake(input: TransitionInput, context: DbContex
     if (row.state === "committed" && TERMINAL_REASONS[reasonCode] !== true) throw invalid();
     // A non-terminal reason may only end a still-open (pending/held) intake; the SQL re-asserts that under races.
     return casTransition(context, intakeId, "rejected",
-      "UPDATE intake SET state = 'rejected', reason_code = ?1, gate_digest = COALESCE(?2, gate_digest), body = NULL, doc_url = NULL, success_evidence = NULL, updated = ?3 " +
+      "UPDATE intake SET state = 'rejected', reason_code = ?1, gate_digest = COALESCE(?2, gate_digest), body = NULL, doc_url = NULL, success_evidence = NULL, error_line = NULL, distinct_from = NULL, updated = ?3 " +
       "WHERE id = ?4 AND (state IN ('pending','held') OR (state = 'committed' AND ?5 = 1))",
       [reasonCode, gateDigest, now, intakeId, TERMINAL_REASONS[reasonCode] === true ? 1 : 0],
       current => current.state === "rejected" && current.reason_code === reasonCode);
@@ -531,7 +589,7 @@ export async function transitionIntake(input: TransitionInput, context: DbContex
     }
     if (row.state !== "committed" || row.revision !== revision) throw new HubError("CONFLICT");
     return casTransition(context, intakeId, "published",
-      "UPDATE intake SET state = 'published', published_commit = ?1, body = NULL, doc_url = NULL, success_evidence = NULL, updated = ?3 WHERE id = ?4 AND state = 'committed' AND revision = ?5 AND commit_sha = ?2",
+      "UPDATE intake SET state = 'published', published_commit = ?1, body = NULL, doc_url = NULL, success_evidence = NULL, error_line = NULL, updated = ?3 WHERE id = ?4 AND state = 'committed' AND revision = ?5 AND commit_sha = ?2",
       [releaseCommit, commit, now, intakeId, revision],
       current => current.state === "published" && current.revision === revision && current.published_commit === releaseCommit);
   }

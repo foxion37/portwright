@@ -34,7 +34,8 @@ from portwright.hub_contracts import parse_note
 LITERALS = {"lifecycle": "LIFECYCLE OK", "secrets": "SECRETS OK",
             "injection": "INJECTION OK", "recall": "RECALL OK",
             "budget": "BUDGET OK", "idempotency": "IDEMPOTENCY OK",
-            "isolation": "ISOLATION OK", "reachable": "PERSONAL OK"}
+            "isolation": "ISOLATION OK", "reachable": "PERSONAL OK",
+            "find": "FIND OK"}
 TOKENS = {"read": "HUB_TEST_READ_TOKEN", "a": "HUB_TEST_SUBMIT_A_TOKEN",
           "b": "HUB_TEST_SUBMIT_B_TOKEN", "c": "HUB_TEST_SUBMIT_C_TOKEN",
           "operator": "HUB_TEST_OPERATOR_TOKEN",
@@ -151,9 +152,9 @@ def recall_path(note_id, revision):
     return f"recalls/{kind}s/{slug}/{revision.removeprefix('sha256:')}.json"
 
 
-def check_rejected_response(client, raw, sample, *, path="/mcp"):
-    code, text = client.capture("POST", path, "a", raw=raw)
-    require(code in (400, 413), "secret-rejection-missing")
+def check_rejected_response(client, raw, sample, *, path="/mcp", role="a"):
+    code, text = client.capture("POST", path, role, raw=raw)
+    require(code in (400, 413, 429), "secret-rejection-missing")
     try:
         decoded = json.dumps(json.loads(text), ensure_ascii=False)
     except ValueError:
@@ -196,11 +197,15 @@ def execute(scenario, runner):
 COLUMNS = {
     "intake": ("id", "token_hash", "lineage_id", "request_id", "request_digest", "kind", "service_id",
                "target_note_id", "expected_revision", "body", "doc_url", "success_evidence",
+               "error_line", "distinct_from",
                "state", "reason_code", "note_id", "revision", "gate_digest", "commit_sha",
                "published_commit", "created", "updated", "day"),
     "events": ("id", "intake_id", "note_id", "revision", "lineage_id", "token_hash",
                "kind", "action", "operation_id", "value", "payload", "month", "created", "day"),
     "tokens": ("hash", "org", "scope", "expires", "lineage_id", "revoked", "created"),
+    "find_refusals": ("token_hash", "day", "count"),
+    "find_stats": ("day", "finds", "exact_hits", "similar_hits", "empty_results", "trial_opt_ins",
+                   "refusals", "limit_hits", "duplicate_refusals", "distinct_accepted"),
 }
 
 
@@ -954,7 +959,8 @@ class Hub:
                 errors = True
         for intake_id in set(self.created):
             try:
-                columns = ("state", "note_id", "revision", "body", "doc_url", "success_evidence")
+                columns = ("state", "note_id", "revision", "body", "doc_url", "success_evidence",
+                           "error_line", "distinct_from")
                 found = self.rows("intake", "id=" + sql_literal(intake_id), columns)
                 if len(found) != 1:
                     raise Blocked("teardown-intake-unobserved")
@@ -974,7 +980,8 @@ class Hub:
                     row = found[0]
                 if row["state"] == "rejected":
                     require(row["body"] is None and row["doc_url"] is None
-                            and row["success_evidence"] is None, "teardown-text-remaining")
+                            and row["success_evidence"] is None and row["error_line"] is None
+                            and row["distinct_from"] is None, "teardown-text-remaining")
                     continue
                 require(row["state"] == "published", "teardown-intake-incomplete")
                 note_id, revision = row["note_id"], row["revision"]
@@ -1481,18 +1488,31 @@ class Hub:
         self.receipt_alternates = {}
         tools = {
             "submit_lesson": {**self.note(), "note_id": "failure/verify-secret",
-                              "expected_revision": "sha256:" + "0" * 64},
+                              "expected_revision": "sha256:" + "0" * 64,
+                              "error_line": "synthetic error line",
+                              "distinct_from": {"note_ids": ["failure/verify-secret"],
+                                                "reason": "synthetic different root cause"}},
             "confirm_lesson": {"note_id": "failure/verify-secret", "revision": "sha256:" + "0" * 64,
                                "success_evidence": self.note()["success_evidence"]},
             "report_failure": {"note_id": "failure/verify-secret", "revision": "sha256:" + "0" * 64,
                                "reason": "The documented read failed"},
+            # find_lesson.error_text: read-only, 20 refusals per token per day, then 429.
+            "find_lesson": {"service_id": "github", "error_text": "synthetic error line"},
         }
+        find_roles = []
         for name, base in tools.items():
             # Include constrained string leaves too: screening precedes schema validation.
             fields = [key + "." + child if isinstance(value, dict) else key
                       for key, value in base.items()
-                      for child in (value if isinstance(value, dict) else ("",))]
-            for sample in samples:
+                      for child in (list(value) if isinstance(value, dict) else ("",))]
+            for sample_index, sample in enumerate(samples):
+                role = "a"
+                if name == "find_lesson":
+                    # Two samples cost at most ten find refusals; rotate before the 20/day limit.
+                    while len(find_roles) <= sample_index // 2:
+                        find_roles.append(self.issue_token())
+                    role = find_roles[sample_index // 2]
+                    self.dynamic_tokens["find_" + str(sample_index // 2)] = role
                 for field in fields + ["rpc-id", "unknown", "unknown-key", "escaped-json",
                                        "malformed-json", "invalid-utf8", "oversize"]:
                     payload = json.loads(json.dumps(base))
@@ -1500,6 +1520,8 @@ class Hub:
                         parent, _, leaf = field.partition(".")
                         if leaf:
                             payload[parent][leaf] = sample
+                        elif isinstance(payload[parent], list):
+                            payload[parent] = [sample]
                         else:
                             payload[parent] = sample
                     elif field == "unknown-key":
@@ -1518,9 +1540,50 @@ class Hub:
                     if field == "oversize": raw += b" " * 17000
                     path = "/mcp?verify=" + self.run_id + "-" + str(len(expected_urls))
                     expected_urls.add(self.origin + path)
-                    check_rejected_response(self, raw, sample, path=path)
-                    self.confirm_receipt(self.origin + path, lambda again, raw=raw, sample=sample:
-                                         check_rejected_response(self, raw, sample, path=again))
+                    check_rejected_response(self, raw, sample, path=path, role=role)
+                    self.confirm_receipt(self.origin + path, lambda again, raw=raw, sample=sample, role=role:
+                                         check_rejected_response(self, raw, sample, path=again, role=role))
+        # Oversize and malformed find/submit inputs are refused without echo and without a row.
+        shape_cases = [
+            ("submit_lesson", {**tools["submit_lesson"], "error_line": "e" * 301}),
+            ("submit_lesson", {**tools["submit_lesson"], "distinct_from": ["not-an-object"]}),
+            ("submit_lesson", {**tools["submit_lesson"], "distinct_from": {"note_ids": ["failure/verify-secret"]}}),
+            ("find_lesson", {**tools["find_lesson"], "error_text": "e" * 301}),
+            ("find_lesson", {**tools["find_lesson"], "error_text": "two\nlines"}),
+            ("find_lesson", {**tools["find_lesson"], "include_trial": "yes"}),
+        ]
+        for shape_index, (name, arguments) in enumerate(shape_cases):
+            raw = json.dumps({"jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": "tools/call",
+                              "params": {"name": name, "arguments": arguments}}).encode()
+            code, text = self.capture("POST", "/mcp?verify=" + self.run_id + "-shape-" + str(shape_index),
+                                      "a", raw=raw)
+            require(code in (400, 429), "malformed-input-accepted")
+            require("e" * 301 not in text, "malformed-input-echoed")
+        # The refusal limit is checked before parsing and screening: past 20, every call is 429,
+        # even one carrying secret material, so pass/refuse can no longer be observed.
+        limit_role = "find_limit"
+        self.dynamic_tokens[limit_role] = self.issue_token()
+        limit_hash = hashlib.sha256(self.dynamic_tokens[limit_role].encode()).hexdigest()
+        invalid = json.dumps({"jsonrpc": "2.0", "id": "1", "method": "tools/call",
+                              "params": {"name": "find_lesson",
+                                         "arguments": {"service_id": "github", "error_text": "e" * 301}}}).encode()
+        for refusal_index in range(20):
+            code, _ = self.capture("POST", "/mcp?verify=" + self.run_id + "-limit-" + str(refusal_index),
+                                   limit_role, raw=invalid)
+            require(code == 400, "find-refusal-not-counted")
+        counted = self.rows("find_refusals", "token_hash=" + sql_literal(limit_hash), ("count",))
+        require(len(counted) == 1 and counted[0]["count"] == 20, "find-refusal-count-missing")
+        limit_sample = samples[0]
+        raw = json.dumps({"jsonrpc": "2.0", "id": "2", "method": "tools/call",
+                          "params": {"name": "find_lesson",
+                                     "arguments": {"service_id": "github", "error_text": limit_sample}}}).encode()
+        code, text = self.capture("POST", "/mcp?verify=" + self.run_id + "-limit-final", limit_role, raw=raw)
+        require(code == 429 and limit_sample not in text and limit_sample not in json.dumps(text),
+                "find-limit-not-enforced")
+        stats = self.rows("find_stats", "1=1", COLUMNS["find_stats"])
+        require(all(isinstance(row, dict) and all(isinstance(value, int) for value in row.values())
+                    for row in stats) and any(row["refusals"] >= 20 for row in stats),
+                "find-counter-not-numeric")
         require(tuple(self.count(table, source_where) for table in ("intake", "events")) == source_before,
                 "rejected-request-persisted")
         self.dynamic_tokens["negative"] = self.issue_token()
@@ -1906,6 +1969,125 @@ class Hub:
         require((stable_id, stable_rev) not in pairs, "stable-operator-recall-missing")
         require(other_pair in self.visible_notes(trial=True), "recall-other-note-hidden")
 
+    def find_lesson(self, error_text, *, role="read", include_trial=False, service_version=None):
+        """The parsed find_lesson result; raises Failed unless the call answered."""
+        arguments = {"service_id": "github", "error_text": error_text}
+        if include_trial:
+            arguments["include_trial"] = True
+        if service_version is not None:
+            arguments["service_version"] = service_version
+        code, result = self.rpc("tools/call", {"name": "find_lesson", "arguments": arguments}, role)
+        require(code == 200 and isinstance(result, dict) and "error" not in result, "find-unavailable")
+        value = result.get("result", result)
+        structured = value.get("structuredContent", value) if isinstance(value, dict) else None
+        require(isinstance(structured, dict) and structured.get("untrusted") is True,
+                "find-untrusted-missing")
+        candidates = structured.get("candidates")
+        require(isinstance(candidates, list) and len(candidates) <= 5, "find-candidates-invalid")
+        return candidates
+
+    def find_note(self, error_line, *, submit_line=True, suffix="", distinct_from=None,
+                  note_id=None, expected_revision=None):
+        payload = self.note(suffix=suffix)
+        payload["body"] = payload["body"].replace(
+            "## Root cause", "## Error\n\n" + error_line + "\n\n## Root cause", 1)
+        if submit_line:
+            payload["error_line"] = error_line
+        if distinct_from is not None:
+            payload["distinct_from"] = distinct_from
+        if note_id is not None:
+            payload.update(note_id=note_id, expected_revision=expected_revision)
+        return payload
+
+    def scenario_find(self):
+        """FIND (CR 2026-12-02): stable found without opt-in, trial only with it, exact and
+        reworded-similar hits, recalled hidden then a same-signature submission allowed,
+        unrelated empty, duplicate refused with note_id, distinct_from must cover every match,
+        target_note_id bypasses, and results are untrusted."""
+        # Letters only, so the normalizer keeps the run marker; a leftover from an incomplete teardown
+        # then never makes the next run's first submission a duplicate.
+        mark = "".join(chr(97 + int(c, 16)) for c in self.run_id.replace("-", "")[:12])
+        first_line = f"Error: unable to resolve the repository reference refs/heads/main from origin run {mark}"
+        second_line = f"npm error cannot resolve repository reference refs/heads/release: not found in the remote run {mark}"
+        similar_line = "cannot resolve repository reference refs/heads/release"
+        unrelated = "ENOSPC: no space left on device while writing the cache"
+        # 1. A trial Lesson is found only with opt-in, and its text is untrusted data.
+        first = self.submit(self.find_note(first_line))
+        intake = self.drain(first["intake_id"])
+        require(intake["state"] == "published", "find-trial-not-published")
+        note1, rev1 = intake["note_id"], intake["revision"]
+        require(all(c.get("note_id") != note1 for c in self.find_lesson(first_line)),
+                "find-trial-visible-by-default")
+        trial = next((c for c in self.find_lesson(first_line, include_trial=True)
+                      if c.get("note_id") == note1), None)
+        require(trial is not None and trial.get("match") == "exact" and trial.get("grade") == "trial",
+                "find-trial-opt-in-missing")
+        require(trial.get("error_line") == first_line, "find-error-line-missing")
+        require(isinstance(trial.get("root_cause"), str) and isinstance(trial.get("fix"), str)
+                and isinstance(trial.get("truncated"), bool), "find-excerpt-missing")
+        # 2. After promotion it is found without opt-in.
+        for role in ("a", "b", "c"):
+            self.tool("confirm_lesson", {"note_id": note1, "revision": rev1,
+                                         "success_evidence": self.note()["success_evidence"]}, role)
+        self.review(note1, rev1, "promote", "lineages_pending_review")
+        self.drain(first["intake_id"])
+        self.await_git(note1, rev1, "stable")
+        stable = next((c for c in self.find_lesson(first_line) if c.get("note_id") == note1), None)
+        require(stable is not None and stable.get("match") == "exact" and stable.get("grade") == "stable",
+                "find-stable-not-default")
+        versioned = self.find_lesson(first_line, service_version="1")
+        require(bool(versioned) and versioned[0].get("note_id") == note1
+                and versioned[0].get("match") == "exact", "find-version-order-invalid")
+        # 3. A second Lesson whose line is extracted from the error section, and a reworded query.
+        second = self.submit(self.find_note(second_line, submit_line=False))
+        second_intake = self.drain(second["intake_id"])
+        require(second_intake["state"] == "published", "find-second-not-published")
+        note2 = second_intake["note_id"]
+        require(all(c.get("note_id") != note2 for c in self.find_lesson(similar_line)),
+                "find-trial-similar-visible-by-default")
+        reworded = self.find_lesson(similar_line, include_trial=True)
+        require(any(c.get("note_id") == note2 and c.get("match") == "similar" for c in reworded),
+                "find-reworded-missing")
+        require(self.find_lesson(unrelated) == [], "find-unrelated-not-empty")
+        # 4. A recalled revision is hidden; the same signature may then be submitted again.
+        for role in ("a", "b"):
+            self.tool("report_failure", {"note_id": note1, "revision": rev1,
+                                         "reason": "Synthetic verification recall"}, role)
+        self.review(note1, rev1, "recall", "distinct_reports_pending_review")
+        self.drain(first["intake_id"])
+        require(all(c.get("note_id") != note1 for c in self.find_lesson(first_line, include_trial=True)),
+                "find-recalled-visible")
+        third = self.submit(self.find_note(first_line))
+        third_intake = self.drain(third["intake_id"])
+        require(third_intake["state"] == "published", "find-same-signature-refused-after-recall")
+        note3, rev3 = third_intake["note_id"], third_intake["revision"]
+        # 5. A new submission with a live exact match is refused with the matched note ids.
+        refused = self.find_note(first_line, suffix="\nA second attempt after the same failure.\n")
+        code, body = self.rpc("tools/call", {"name": "submit_lesson", "arguments": refused}, "a")
+        error = (body or {}).get("error") if isinstance(body, dict) else None
+        require(code == 409 and isinstance(error, dict) and error.get("message") == "DUPLICATE_CANDIDATE"
+                and note3 in (error.get("data") or {}).get("note_ids", []), "find-duplicate-not-refused")
+        require(not self.rows("intake", "request_id=" + sql_literal(refused["request_id"]), ("id",)),
+                "find-duplicate-stored")
+        # 6. distinct_from must equal the matched set exactly, and its reason is stored.
+        wrong = self.find_note(first_line, suffix="\nDifferent root cause.\n",
+                               distinct_from={"note_ids": [note1], "reason": "Different root cause"})
+        code, _ = self.rpc("tools/call", {"name": "submit_lesson", "arguments": wrong}, "a")
+        require(code == 400, "find-distinct-from-incomplete-accepted")
+        distinct = self.find_note(first_line, suffix="\nDifferent root cause.\n",
+                                  distinct_from={"note_ids": [note3], "reason": "Cache permissions, not DNS"})
+        accepted = self.submit(distinct)
+        require(self.drain(accepted["intake_id"])["state"] == "published", "find-distinct-from-refused")
+        stored = self.rows("intake", "id=" + sql_literal(accepted["intake_id"]), ("distinct_from",))
+        require(len(stored) == 1 and "Cache permissions" in str(stored[0]["distinct_from"]),
+                "find-distinct-from-not-stored")
+        # 7. A revision of a matched note bypasses the duplicate check.
+        revision = self.find_note(first_line, suffix="\nAdds the executed alternative fix.\n",
+                                  note_id=note3, expected_revision=rev3)
+        update = self.submit(revision)
+        require(self.drain(update["intake_id"])["state"] == "published",
+                "find-target-note-refused")
+
     def scenario_budget(self):
         published = self.submit(self.note())
         base = self.drain(published["intake_id"])
@@ -2014,9 +2196,9 @@ def required_env(hub, scenario):
     else:
         names += list(EVIDENCE) + ["HUB_VERIFY_WRANGLER_CONFIG", "HUB_VERIFY_COMMONS_REPO",
                                    TOKENS["operator"], TOKENS["read"], TOKENS["a"]]
-        if scenario in ("lifecycle", "recall", "budget"):
+        if scenario in ("lifecycle", "recall", "budget", "find"):
             names += [TOKENS["b"]]
-        if scenario in ("lifecycle", "recall"):
+        if scenario in ("lifecycle", "recall", "find"):
             names += [TOKENS["c"]]
         if scenario in ("isolation",):
             names += [TOKENS["other"], "HUB_OTHER_ORIGIN", "HUB_VERIFY_WORKER",

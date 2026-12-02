@@ -296,7 +296,7 @@ class Wire:
             "CREATE TABLE intake (id TEXT PRIMARY KEY, token_hash TEXT, lineage_id TEXT,"
             " request_id TEXT, request_digest TEXT, kind TEXT, service_id TEXT,"
             " target_note_id TEXT, expected_revision TEXT, body TEXT, doc_url TEXT,"
-            " success_evidence TEXT, state TEXT, note_id TEXT, revision TEXT, grade TEXT,"
+            " success_evidence TEXT, error_line TEXT, distinct_from TEXT, state TEXT, note_id TEXT, revision TEXT, grade TEXT,"
             " uri TEXT, published_commit TEXT, reason_code TEXT, created INTEGER,"
             " gate_digest TEXT, commit_sha TEXT, updated INTEGER, day INTEGER, UNIQUE(lineage_id, request_id));"
             "CREATE TABLE events (id TEXT PRIMARY KEY, intake_id TEXT, note_id TEXT,"
@@ -735,7 +735,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
                 return 500, {"code": "CONFIG_INVALID"}
             payload = json.loads(body.decode())
             wire.db("UPDATE intake SET state='rejected', body=NULL, doc_url=NULL,"
-                    " success_evidence=NULL, reason_code=? WHERE id=?",
+                    " success_evidence=NULL, error_line=NULL, distinct_from=NULL, reason_code=? WHERE id=?",
                     (payload.get("reason_code"), payload.get("intake_id")))
             return 200, {"intake_id": payload.get("intake_id"), "state": "rejected"}
         if path == "/admin/current":
@@ -1369,12 +1369,30 @@ class VerifyHubTest(unittest.TestCase):
 import {createInterface} from 'node:readline';
 import {directFetch} from './hub/src/direct.ts';
 let writes=0;
+const refusals=new Map();
+const counters=/INSERT INTO find_(refusals|stats)/;
+const db={
+  prepare(sql){
+    const statement={args:[],sql,
+      bind(...args){statement.args=args;return statement;},
+      async run(){ if(counters.test(sql)){ if(sql.includes('find_refusals')) refusals.set(String(statement.args[0]),(refusals.get(String(statement.args[0]))||0)+1); } else writes++; return {meta:{}}; },
+      async first(){ if(sql.includes('FROM find_refusals')) return {count:refusals.get(String(statement.args[0]))||0}; return null; },
+      async all(){ return {results:[]}; }};
+    return statement;
+  },
+  async batch(statements){ for(const statement of statements) await statement.run(); return []; },
+};
 for await (const line of createInterface({input:process.stdin})) {
-  const response=await directFetch(new Request('https://hub.test/mcp',{method:'POST',
-    headers:{'content-type':'application/json'},body:Buffer.from(line,'base64')}),
-    {HUB_AUDIENCE:'public',HUB_INTAKE_ENABLED:'true',HUB_DB:{prepare(){writes++;throw Error();}}},
-    {scope:'submit'});
-  process.stdout.write(JSON.stringify({code:response.status,text:await response.text(),writes})+'\\n');
+  const [role,payload]=line.split('\\t');
+  try{
+    const response=await directFetch(new Request('https://hub.test/mcp',{method:'POST',
+      headers:{'content-type':'application/json'},body:Buffer.from(payload,'base64')}),
+      {HUB_AUDIENCE:'public',HUB_INTAKE_ENABLED:'true',HUB_DB:db},
+      {scope:'submit',hash:role});
+    process.stdout.write(JSON.stringify({code:response.status,text:await response.text(),writes})+'\\n');
+  }catch(error){
+    process.stdout.write(JSON.stringify({code:500,text:String(error),writes})+'\\n');
+  }
 }
 """
         child = subprocess.Popen(["node", "--experimental-transform-types", "--input-type=module",
@@ -1417,6 +1435,10 @@ for await (const line of createInterface({input:process.stdin})) {
         runner.secret_rows = lambda *args: None
         runner.rows = lambda table, *args: (
             [{"id": identifier, "state": "published"} for identifier in accepted] if table == "intake" else
+            [{"token_hash": "synthetic", "day": 1, "count": 20}] if table == "find_refusals" else
+            [{"day": 1, "finds": 1, "exact_hits": 0, "similar_hits": 0, "empty_results": 0,
+              "trial_opt_ins": 0, "refusals": 20, "limit_hits": 1, "duplicate_refusals": 0,
+              "distinct_accepted": 0}] if table == "find_stats" else
             [{"id": "reservation", "kind": kind, "intake_id": accepted[0],
               "payload": json.dumps(measurement), "value": 1} for kind in ("reservation", "cost")])
         cases = json.loads((ROOT / "tests/fixtures/hub/secrets-corpus.json").read_text())["cases"]
@@ -1426,9 +1448,12 @@ for await (const line of createInterface({input:process.stdin})) {
             nonlocal damaged
             self.assertNotIn(path, urls)
             urls.add(path)
-            child.stdin.write(base64.b64encode(raw).decode() + "\n")
+            child.stdin.write(role + "\t" + base64.b64encode(raw).decode() + "\n")
             child.stdin.flush()
-            reply = json.loads(child.stdout.readline())
+            line = child.stdout.readline()
+            if not line:
+                self.fail("child exited: " + child.stderr.read()[-2000:])
+            reply = json.loads(line)
             self.assertEqual(reply["writes"], 0, "rejection reached D1")
             try:
                 document = json.loads(raw)
@@ -1467,20 +1492,27 @@ for await (const line of createInterface({input:process.stdin})) {
             self.assertEqual((code, message), (0, "SECRETS OK"))
             fields = {"submit_lesson": ("request_id", "service_id", "kind", "body", "doc_url",
                                        "success_evidence.action", "success_evidence.outcome",
-                                       "note_id", "expected_revision", "rpc-id", "unknown",
-                                       "unknown-key", "escaped-json"),
+                                       "note_id", "expected_revision", "error_line",
+                                       "distinct_from.note_ids", "distinct_from.reason",
+                                       "rpc-id", "unknown", "unknown-key", "escaped-json"),
                       "confirm_lesson": ("note_id", "revision", "success_evidence.action",
                                         "success_evidence.outcome", "rpc-id", "unknown",
                                         "unknown-key", "escaped-json"),
                       "report_failure": ("note_id", "revision", "reason", "rpc-id", "unknown",
-                                         "unknown-key", "escaped-json")}
+                                         "unknown-key", "escaped-json"),
+                      "find_lesson": ("service_id", "error_text", "rpc-id", "unknown",
+                                      "unknown-key", "escaped-json")}
             for tool, names in fields.items():
                 for name in names:
                     for index in range(len(samples)):
                         self.assertIn((tool, name, index), observed)
-            self.assertEqual(damaged, len(samples) * 3 * 2)
+            self.assertEqual(damaged, len(samples) * len(fields) * 2)
             self.assertEqual(oversize, {(tool, index) for tool in fields for index in range(len(samples))})
-            self.assertEqual(len(urls), len(samples) * 37)
+            # Per sample: each tool's fields plus its seven special cases; then six shape
+            # cases, twenty refusals that fill the day's limit, and the limit probe.
+            per_sample = {"submit_lesson": 12 + 7, "confirm_lesson": 4 + 7, "report_failure": 3 + 7,
+                          "find_lesson": 2 + 7}
+            self.assertEqual(len(urls), len(samples) * sum(per_sample.values()) + 6 + 21)
             self.assertEqual(len(runner.tail_events), len(urls) + 2)
             self.assertIsInstance(runner.tail_snapshot, str)
             expected = {event["event"]["request"]["url"] for event in runner.tail_events}

@@ -64,6 +64,8 @@ MAX_SERVICE_ID = 64
 MAX_STEM = 120
 MAX_NOTE_ID = 160
 MAX_DOC_URL_BYTES = 2048
+MAX_ERROR_LINE_BYTES = 300
+MAX_DISTINCT_REASON_BYTES = 200
 
 KIND_NOTE_PREFIX = {"procedure": "service", "lesson": "failure"}
 NOTE_PREFIX_KIND = {value: key for key, value in KIND_NOTE_PREFIX.items()}
@@ -77,6 +79,8 @@ SUBMISSION_FIELDS = (
     "success_evidence",
     "note_id",
     "expected_revision",
+    "error_line",
+    "distinct_from",
 )
 SUBMISSION_REQUIRED = ("request_id", "service_id", "kind", "body", "doc_url", "success_evidence")
 
@@ -179,7 +183,7 @@ def _render_scalar(value: Any) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, str):
-        if not value or value != value.strip() or ":" in value or value[0] in "-?[]{}#&*!|>'\"%@`":
+        if not value or value != value.strip() or ":" in value or "#" in value or '"' in value or value[0] in "-?[]{}#&*!|>'\"%@`":
             return json.dumps(value, ensure_ascii=False)
         return value
     raise ValueError("frontmatter scalars must be strings, booleans or integers")
@@ -548,6 +552,16 @@ def contained_path(root: Path, relative: str) -> Path:
 # --------------------------------------------------------------------------- #
 # submission validation
 # --------------------------------------------------------------------------- #
+def _line_issue(value: Any, limit: int) -> bool:
+    """True unless value is one non-blank line of at most ``limit`` UTF-8 bytes."""
+    return (
+        not isinstance(value, str)
+        or not value.strip()
+        or any(ch in value for ch in "\n\r\x00")
+        or _utf8_size(value) > limit
+    )
+
+
 def _utf8_size(value: str) -> int:
     try:
         return len(value.encode("utf-8"))
@@ -640,6 +654,31 @@ def validate_submission(payload: Any) -> dict[str, Any]:
     ):
         errors.append("expected_revision:invalid")
 
+    error_line = payload.get("error_line")
+    if error_line is not None and _line_issue(error_line, MAX_ERROR_LINE_BYTES):
+        errors.append("error_line:invalid")
+    distinct_from = payload.get("distinct_from")
+    if distinct_from is not None:
+        ids = distinct_from.get("note_ids") if isinstance(distinct_from, dict) else None
+        if (
+            not isinstance(distinct_from, dict)
+            or set(distinct_from) != {"note_ids", "reason"}
+            or not isinstance(ids, list)
+            or not 1 <= len(ids) <= 20
+            or len(set(map(str, ids))) != len(ids)
+            or _line_issue(distinct_from.get("reason"), MAX_DISTINCT_REASON_BYTES)
+        ):
+            errors.append("distinct_from:invalid")
+        else:
+            for item in ids:
+                try:
+                    split_note_id(item)
+                except (ValueError, TypeError):
+                    errors.append("distinct_from:invalid")
+                    break
+        if note_id is not None or kind != "lesson":
+            errors.append("distinct_from:invalid")
+
     if errors:
         return {"ok": False, "reason_code": "invalid_params", "errors": errors, "fields": {}}
     fields = {
@@ -656,6 +695,10 @@ def validate_submission(payload: Any) -> dict[str, Any]:
     if note_id is not None:
         fields["note_id"] = note_id
         fields["expected_revision"] = expected_revision
+    if error_line is not None:
+        fields["error_line"] = error_line.strip()
+    if distinct_from is not None:
+        fields["distinct_from"] = {"note_ids": sorted(distinct_from["note_ids"]), "reason": distinct_from["reason"].strip()}
     return {"ok": True, "reason_code": None, "errors": [], "fields": fields}
 
 

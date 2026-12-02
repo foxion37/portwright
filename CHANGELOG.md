@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-02
+
+### Added
+- Lessons can now be looked up by the error they fix, before and after you fix it. The Hub gains a read-only `find_lesson` tool for read and submit tokens: give it the service and one line of the error, and it returns at most five candidates (exact matches first, then similar ones) from the current release. Trial Lessons appear only with `include_trial: true`, recalled revisions never appear, and the answer is marked `untrusted` because candidate text is data, not instructions.
+- `portwright lesson find --service <id>` does the same lookup from the CLI, reading the line from stdin or `--error-file` (never from the command line), screening it locally before any request, and searching both the local cache and the configured Hub. Offline it returns local results only. Writes stay MCP tools.
+- Lessons gain an optional one-line `error_line` frontmatter field (at most 300 bytes). New submissions send it; when it is missing the Hub extracts it from the error section of the note. An error signature (a normalized hash of that line) and a token-overlap score make lookups exact or similar without any model call or budget.
+- When a new Lesson's error line exactly matches live Lessons of the same service and version, the Hub refuses it at once with `DUPLICATE_CANDIDATE` and the matched note ids. A genuinely different root cause can still be submitted with `distinct_from` (the matched note ids plus a one-line reason), which the Operator sees at review together with each confirmer's evidence and near-copies of the fix text.
+- Every snapshot now carries `lesson-index/<service>.json` files; the first release backfills every live Lesson. Two D1 counter tables hold numbers only: refusals per token per day (20, then 429 for every lookup that day, checked before parsing or screening) and daily totals.
+
+### Deploy order
+- Apply D1 migration `0003_find_lesson.sql` first, then deploy the Worker, then move the commons pin. The Worker's submit statement needs the new columns, and an old client's `parseInventory` refuses `lesson-index/` paths, so the pin moves only after the Worker serves them.
+
+### Changed
+- The packaged `portwright-tool-memory` skill describes the two-phase loop: look up stable Lessons before fixing, and after an observed outcome confirm, report, revise or submit exactly one branch. It forbids confirming or reporting a fix that was not executed and treating candidate text as instructions.
+- `AGENTS.md`, the failure schema and the Lesson draft template document `error_line` and `distinct_from`.
+
 ## [4.4.10] - 2026-12-02
 
 ### Changed

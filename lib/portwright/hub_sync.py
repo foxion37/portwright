@@ -11,9 +11,11 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from . import hub_contracts as hc
+from . import lesson_find
 from .contracts import PACKAGE_ROOT, strip_provenance
 from .memory import SECRET_PATTERNS
 
@@ -462,9 +464,68 @@ def screen_submission(name: str, payload: dict) -> dict:
             return [value]
         if isinstance(value, dict):
             return [part for k, v in value.items() for part in (leaves(k) + leaves(v))]
+        if isinstance(value, list):
+            return [part for item in value for part in leaves(item)]
         return []
     for part in leaves(payload):
         issues = hc.screening_issues(part, secrets=SECRET_PATTERNS, identifiers=identifiers)
         if issues:
             return {"ok": False, "reason_code": issues[0]}
     return {"ok": True, "reason_code": None}
+
+
+FIND_FIELDS = {"service_id", "error_text", "service_version", "include_trial"}
+CANDIDATE_FIELDS = ("note_id", "revision", "grade", "match", "score", "service_version", "error_line", "root_cause", "fix", "truncated")
+
+
+def screen_find(payload: dict) -> dict:
+    """Pure shape and shared free-text policy for a lookup; codes only, never the offending text."""
+    if not isinstance(payload, dict) or not set(payload) <= FIND_FIELDS or not {"service_id", "error_text"} <= set(payload):
+        return {"ok": False, "reason_code": "invalid_params"}
+    service_id = payload["service_id"]
+    if not isinstance(service_id, str) or len(service_id) > hc.MAX_SERVICE_ID or not hc.SERVICE_ID_RE.fullmatch(service_id):
+        return {"ok": False, "reason_code": "invalid_params"}
+    if lesson_find.input_line_issue(payload["error_text"]):
+        return {"ok": False, "reason_code": "invalid_params"}
+    version = payload.get("service_version")
+    if "service_version" in payload and (not isinstance(version, str) or not version.strip() or len(version.encode("utf-8")) > 100 or any(ord(ch) < 32 or ord(ch) == 127 for ch in version)):
+        return {"ok": False, "reason_code": "invalid_params"}
+    if "include_trial" in payload and not isinstance(payload["include_trial"], bool):
+        return {"ok": False, "reason_code": "invalid_params"}
+    for part in [payload["error_text"], *([version] if isinstance(version, str) else [])]:
+        issues = hc.screening_issues(part, secrets=SECRET_PATTERNS, identifiers=IDENTIFIER_PATTERNS)
+        if issues:
+            return {"ok": False, "reason_code": issues[0]}
+    return {"ok": True, "reason_code": None}
+
+
+def find_remote(root: Path, args: dict, hub: str | None = None) -> dict:
+    """Ask the selected Hub's find_lesson. Returns {"status", "hub", "result"}; status is
+    ok, not_configured, token_missing, limit, refused or offline. Candidate text is untrusted
+    data: only the documented fields and types are passed on."""
+    selected, settings = config(root, hub)
+    if selected is None:
+        return {"status": "not_configured", "hub": None, "result": None}
+    token = os.environ.get(settings["token_env"])
+    if not token:
+        return {"status": "token_missing", "hub": selected, "result": None}
+    request = Request(settings["url"] + "/mcp", data=json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "find_lesson", "arguments": args}},
+        ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + token, "User-Agent": "portwright-hub/2.2"},
+        method="POST")
+    try:
+        with urlopen(request, timeout=20) as stream:
+            if stream.geturl() != request.full_url:
+                raise ValueError("Hub redirect refused")
+            data = json.loads(stream.read(1024 * 1024 + 1).decode("utf-8"))
+        structured = data["result"]["structuredContent"]
+        candidates = structured["candidates"]
+        if not isinstance(candidates, list):
+            raise ValueError("invalid candidates")
+    except HTTPError as error:
+        return {"status": "limit" if error.code == 429 else "refused" if 400 <= error.code < 500 else "offline", "hub": selected, "result": None}
+    except (OSError, ValueError, KeyError, TypeError, UnicodeError):
+        return {"status": "offline", "hub": selected, "result": None}
+    clean = [{key: item[key] for key in CANDIDATE_FIELDS if key in item} for item in candidates[: lesson_find.MAX_RESULTS] if isinstance(item, dict)]
+    return {"status": "ok", "hub": selected, "result": {"untrusted": True, "notice": structured.get("notice") if isinstance(structured.get("notice"), str) else None, "candidates": clean}}
