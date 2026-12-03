@@ -164,6 +164,12 @@ def _parser() -> argparse.ArgumentParser:
     sync.add_argument("--user-home")
     sync.add_argument("--dry-run", action="store_true", help="Report what would be installed without changing anything")
     sync.add_argument("--json", action="store_true")
+    setup_cmd = sub.add_parser("setup", help="Detect installed agents, wire them, and enable Hub lesson lookup")
+    setup_cmd.add_argument("--home")
+    setup_cmd.add_argument("--user-home")
+    setup_cmd.add_argument("--yes", action="store_true", help="Do not ask for confirmation")
+    setup_cmd.add_argument("--no-hub", action="store_true", help="Do not create the public Hub lookup config")
+    setup_cmd.add_argument("--json", action="store_true")
     doctor = client_sub.add_parser("doctor", help="Report Client wiring, including mcp=ok|missing|stale, and drift from portwright.json")
     doctor.add_argument("client", nargs="?", choices=tuple(CLIENTS))
     doctor.add_argument("--home")
@@ -183,6 +189,21 @@ def _parser() -> argparse.ArgumentParser:
     status_page.add_argument("--json", action="store_true", help="Print a single-line JSON summary; no HTML is written")
     status_page.add_argument("--text", action="store_true", help="Print a short Korean text summary; no HTML is written")
     status_page.add_argument("--open", action="store_true", help="Open the page in the default browser")
+
+    report = sub.add_parser("report", help="Show in plain words how often your agent read Lessons before using a tool")
+    report.add_argument("--home")
+    report.add_argument("--days", type=int, default=7, choices=range(1, 91), metavar="N", help="Window in days, 1 to 90 (default 7)")
+    report.add_argument("--lang", choices=("ko", "en"), help="Report language (default: ko when LANG starts with ko, else en)")
+    report.add_argument("--json", action="store_true", help="Print the report as one JSON object")
+    report.add_argument("--open", action="store_true", help="Also write the status page and open it in the default browser")
+
+    notify = sub.add_parser("notify", help="Send the plain-language report to the chat webhooks in <home>/_local/notify.json")
+    notify.add_argument("--home")
+    notify.add_argument("--days", type=int, default=7, choices=range(1, 91), metavar="N", help="Window in days, 1 to 90 (default 7)")
+    notify.add_argument("--lang", choices=("ko", "en"), help="Report language (default: ko when LANG starts with ko, else en)")
+    notify.add_argument("--dry-run", action="store_true", help="Print the text that would be sent; send nothing")
+    notify.add_argument("--json", action="store_true", help="Print one JSON array of {channel, status}")
+    notify.add_argument("--print-schedule", action="store_true", help="Print one crontab line; Portwright installs no schedule")
 
     models = sub.add_parser("models", help="Show the task-class to model-tier routing table agents should follow")
     models.add_argument("--json", action="store_true")
@@ -428,6 +449,25 @@ def _drift(manager: ClientManager, root: Path, only: str | None) -> tuple[str, l
     return host, rows
 
 
+def _sync_clients(manager: ClientManager, declared: tuple[str, ...], dry_run: bool) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
+    for client_id in declared:
+        health = manager.inspect(client_id)
+        if health.state == "ok":
+            results.append({"client": client_id, "status": "already-ok", "detail": health.detail})
+        elif dry_run:
+            results.append({"client": client_id, "status": "would-install", "detail": health.detail})
+        else:
+            try:
+                health = manager.install(client_id)
+            except (OSError, RuntimeError, ValueError) as error:
+                results.append({"client": client_id, "status": "failed", "detail": str(error)})
+                continue
+            status = {"ok": "installed", "action-required": "action-required"}.get(health.state, "failed")
+            results.append({"client": client_id, "status": status, "detail": health.detail})
+    return results
+
+
 def _sync(args: argparse.Namespace) -> int:
     root = _root(args.home)
     user_home = Path(args.user_home).expanduser().resolve() if args.user_home else Path.home()
@@ -444,21 +484,7 @@ def _sync(args: argparse.Namespace) -> int:
     pointer_written = not args.dry_run and _write_content_home_pointer(root, user_home)
     if pointer_written and not args.json:
         print(f"content-home: {root} recorded in ~/.config/portwright/content-home")
-    results: list[dict[str, str]] = []
-    for client_id in declared:
-        health = manager.inspect(client_id)
-        if health.state == "ok":
-            results.append({"client": client_id, "status": "already-ok", "detail": health.detail})
-        elif args.dry_run:
-            results.append({"client": client_id, "status": "would-install", "detail": health.detail})
-        else:
-            try:
-                health = manager.install(client_id)
-            except (OSError, RuntimeError, ValueError) as error:
-                results.append({"client": client_id, "status": "failed", "detail": str(error)})
-                continue
-            status = {"ok": "installed", "action-required": "action-required"}.get(health.state, "failed")
-            results.append({"client": client_id, "status": status, "detail": health.detail})
+    results = _sync_clients(manager, declared, args.dry_run)
     if args.json:
         print(json.dumps({"host": host, "dry_run": args.dry_run, "clients": results}, ensure_ascii=False))
     else:
@@ -538,6 +564,30 @@ def _doctor(args: argparse.Namespace) -> int:
     return 0 if report.ok and client_code == 0 else 1
 
 
+def _notify(args: argparse.Namespace) -> int:
+    from . import notify
+
+    return notify.run(_root(args.home), days=args.days, lang=args.lang or notify.default_lang(), dry_run=args.dry_run,
+                      as_json=args.json, print_schedule=args.print_schedule)
+
+
+def _report(args: argparse.Namespace) -> int:
+    from .report import collect_report, default_lang, render_report_text
+    from .status_page import open_page, write_status
+
+    root = _root(args.home)
+    report = collect_report(root, days=args.days)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        print(render_report_text(report, args.lang or default_lang()))
+    if args.open:
+        page = write_status(root, None, days=30)
+        open_page(page)
+        print(page, file=sys.stderr if args.json else sys.stdout)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -581,10 +631,18 @@ def main(argv: list[str] | None = None) -> int:
             return _skills(args)
         if args.command == "sync":
             return _sync(args)
+        if args.command == "setup":
+            from .setup import run_setup
+
+            return run_setup(args)
         if args.command == "client":
             return _client(args)
         if args.command == "doctor":
             return _doctor(args)
+        if args.command == "notify":
+            return _notify(args)
+        if args.command == "report":
+            return _report(args)
         if args.command == "status":
             from .status_page import collect_status, open_page, render_text, write_status
 

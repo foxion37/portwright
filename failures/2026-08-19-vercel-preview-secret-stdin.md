@@ -1,6 +1,8 @@
 ---
 date: 2026-08-19
 service: vercel
+summary: "Preview 비밀값은 openssl 출력을 REST API 클라이언트에 pipe해 넣어요"
+summary_en: "Vercel preview secret: pipe openssl to env API"
 service_version: "Vercel CLI + REST API 2026-08"
 status: active
 distributable: true

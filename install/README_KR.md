@@ -23,7 +23,19 @@ portwright는 앱이나 서버가 아니라 **마크다운 노트 + 스킬 2개 
 
 ## 설치
 
-공개 저장소는 인증 없이 clone할 수 있습니다.
+명령 한 줄로 설치합니다(macOS 또는 Linux).
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/foxion37/portwright/main/install.sh | sh
+```
+
+`${PORTWRIGHT_DIR:-$HOME/.local/share/portwright}`에 clone하고, `~/.local/bin/portwright` 링크를 만든 뒤(다른 곳을 가리키는 기존 링크는 그대로 둡니다) `portwright setup --yes`를 실행합니다. `setup`은 설정 디렉터리(`~/.claude`, `~/.codex`, `~/.gemini`, `~/.grok`, `~/.config/opencode`, `~/.omp/agent`, `~/.hermes`)로 설치된 에이전트를 찾아 이 호스트용으로 `portwright.json`에 기록하고, 하나씩 연결하며, `--no-hub`를 주지 않으면 공용 Hub 교훈 찾기를 켭니다. preflight는 실행하지 않으므로 사용 기록은 생기지 않습니다. 에이전트를 새로 설치한 뒤 다시 실행하면 새로 발견된 것만 추가합니다. 같은 한 줄을 다시 실행하면 `main`을 따라가는 설치가 업데이트됩니다(`PORTWRIGHT_REF=<tag>`로 릴리스를 고정).
+
+DeepSeek: OpenCode나 Claude Code로 씁니다([adapters/deepseek.md](adapters/deepseek.md) 참고).
+
+### 직접 설치
+
+공개 저장소는 인증 없이 clone할 수 있습니다. clone한 뒤 `"$PW/bin/portwright" setup`을 실행하면 Client 연결을 대신 해 줍니다. 아래의 Client별 명령도 그대로 쓸 수 있습니다.
 
 ```sh
 PW="$HOME/tools/portwright"           # 아무 디렉터리; 공백이 있으면 항상 따옴표로 감쌉니다
@@ -101,12 +113,11 @@ export했다면 `update`는 여전히 클론을 대상으로 해야 하므로 �
 
 ## 어댑터 안내 설치 vs. AI Client / MCP 등록
 
-`client install`은 **지침 텍스트만** 설치합니다(Claude Code와 Codex는 스킬 심볼릭
+`client install`은 지침 텍스트를 설치합니다(Claude Code와 Codex는 스킬 심볼릭
 링크 2개, Claude는 `SessionStart` 훅 추가). 에이전트가 도구를 쓰기 전에 `preflight`를
-실행하도록 알려 주는 것이 전부입니다. 어떤 Client에도 Portwright를 MCP 서버로
-**등록하지 않으며** AI Client를 실행하지도 않습니다.
-
-선택 사항인 stdio MCP 서버 두 가지는 Client 자체의 MCP 설정에 직접 등록합니다.
+실행하도록 알려 주기 위해서입니다. Claude Code, Codex, Oh My Pi, Gemini CLI, OpenCode,
+Grok Build는 아래 MCP 서버 두 개도 Client 자체 설정에 함께 등록하며, AI Client를
+실행하지는 않습니다. 그 밖의 Client는 Client 자체의 MCP 설정에 직접 등록합니다.
 
 ```text
 command: <$PW의 절대 경로>/bin/portwright
@@ -131,8 +142,10 @@ args:    skills serve --home <$PW의 절대 경로>     # 서버 이름: portwri
 | Claude Code | `"$PW/bin/portwright" client install claude-code` | `.claude/settings.json`(SessionStart 훅), `.claude/skills/portwright-*` 심볼릭 링크 |
 | Codex | `"$PW/bin/portwright" client install codex` | `.codex/AGENTS.md` 블록, `.codex/skills/portwright-*` 심볼릭 링크 |
 | Hermes | `"$PW/bin/portwright" client install hermes` | `.hermes/SOUL.md` 블록 |
-| Gemini CLI | `"$PW/bin/portwright" client install gemini-cli` | `.gemini/GEMINI.md` 블록 |
-| OpenCode | `"$PW/bin/portwright" client install opencode` | `.config/opencode/AGENTS.md` 블록 |
+| Gemini CLI | `"$PW/bin/portwright" client install gemini-cli` | `.gemini/GEMINI.md` 블록, `.gemini/settings.json`(MCP 서버) |
+| OpenCode | `"$PW/bin/portwright" client install opencode` | `.config/opencode/AGENTS.md` 블록, `.config/opencode/opencode.json`(MCP 서버) |
+| Grok Build | `"$PW/bin/portwright" client install grok` | `.grok/AGENTS.md` 블록, `.grok/config.toml`(MCP 서버) |
+| DeepSeek | 전용 Client 없음: OpenCode나 Claude Code로 사용 | [adapters/deepseek.md](adapters/deepseek.md) 참고 |
 | Oh My Pi | `"$PW/bin/portwright" client install oh-my-pi` | `.omp/agent/AGENTS.md` 블록 |
 | VS Code Copilot | `"$PW/bin/portwright" client install vscode` | `.copilot/instructions/portwright.instructions.md` |
 | Cursor | `"$PW/bin/portwright" client install cursor` | 없음 — 붙여 넣을 블록을 출력(수동) |

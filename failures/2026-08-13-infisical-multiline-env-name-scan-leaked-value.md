@@ -1,6 +1,8 @@
 ---
 date: "2026-08-13"
 service: infisical
+summary: "env를 줄 단위로 파싱하지 말고 프로세스 안에서 변수 이름만 출력해요"
+summary_en: "Print env names in-process, never parse env lines"
 service_version: "Infisical CLI 0.43.104 (macOS)"
 status: active
 distributable: true

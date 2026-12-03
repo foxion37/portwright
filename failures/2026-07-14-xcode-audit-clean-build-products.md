@@ -1,6 +1,8 @@
 ---
 date: "2026-07-14"
 service: xcode
+summary: "최종 번들 감사는 테스트와 분리한 새 build-only DerivedData로 해요"
+summary_en: "Bundle audit: use fresh build-only DerivedData"
 service_version: "Xcode 26.6 (17F113)"
 status: active
 distributable: true

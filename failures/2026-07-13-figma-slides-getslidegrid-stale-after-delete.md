@@ -1,6 +1,8 @@
 ---
 date: 2026-07-13
 service: figma
+summary: "삭제 뒤 확인은 getSlideGrid 대신 SLIDE_GRID 노드 트리를 직접 봐요"
+summary_en: "After delete: inspect SLIDE_GRID, not getSlideGrid"
 service_version: "Figma Slides plugin API (figma.getSlideGrid), 2026-07"
 status: active
 distributable: true

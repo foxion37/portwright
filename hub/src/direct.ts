@@ -6,12 +6,17 @@ import type { NoteEntry } from './release-reader.ts';
 import { readRecalls } from './recalls.ts';
 import { hasSecret } from './screen.ts';
 import type { AuthContext } from './auth.ts';
+import { ANON_DAILY_CAP, ANON_REFUSAL_LIMIT, anonGlobalFinds, anonRefusals, countAnonRefusal, pruneAnonUsage, takeGlobalFind, takeKeyFind } from './anon.ts';
+import type { AnonContext } from './anon.ts';
 import type { HubEnv } from './index.ts';
 import { submitLesson, confirmLesson, reportFailure, DuplicateCandidateError } from './intake.ts';
 import { FIND_REFUSAL_LIMIT, FindInputError, countRefusal, bumpStat, findLesson, liveLessons, parseFindArguments, refusalsToday, today } from './find.ts';
+import type { FindArguments } from './find.ts';
 import type { SubmitInput, ConfirmInput, ReportInput } from './intake.ts';
 
 type Rpc = { jsonrpc: '2.0'; id?: string | number | null; method: string; params?: Record<string, unknown> };
+/** Everything an anonymous session may call besides tools/call find_lesson. */
+const ANON_METHODS = ['initialize', 'server/discover', 'notifications/initialized', 'tools/list'];
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const MODERN = '2026-07-28';
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07'];
@@ -90,9 +95,10 @@ function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
-export async function directFetch(request: Request, env: HubEnv, auth: AuthContext): Promise<Response> {
+export async function directFetch(request: Request, env: HubEnv, auth: AuthContext | AnonContext): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === '/sync') {
+    if ('anonymous' in auth) return jsonResponse(request, { code: 'UNAUTHORIZED' }, 401);
     if (request.method !== 'GET') return jsonResponse(request, { code: 'METHOD_NOT_ALLOWED' }, 405);
     if (env.HUB_AUDIENCE === 'personal') return jsonResponse(request, { code: 'NOT_FOUND' }, 404);
     const trial = url.searchParams.get('include_trial');
@@ -124,21 +130,36 @@ export async function directFetch(request: Request, env: HubEnv, auth: AuthConte
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') ?? '')) return jsonResponse(request, { code: 'INVALID_CONTENT_TYPE' }, 415);
   let rpc: Rpc;
   let findCall = false;
-  const tokenDay = today();
+  const tokenDay = 'anonymous' in auth ? auth.day : today();
+  const refuse = () => 'anonymous' in auth ? countAnonRefusal(env.HUB_DB, auth.key, tokenDay) : countRefusal(env.HUB_DB, auth.hash, tokenDay);
   try {
-    // Before screening: a token at its refusal limit cannot learn whether a body would pass.
+    // Before screening: a caller at its refusal limit cannot learn whether a body would pass. An anonymous
+    // caller is also stopped here once the global daily cap is spent, and its refusal limit covers every
+    // method, so no allowed method becomes an unmetered screening oracle.
     rpc = await safeJson(request, undefined, undefined, async (text, parsed) => {
       findCall = parsed ? isFindRequest(parsed.value) : FIND_BODY.test(text);
+      if ('anonymous' in auth) {
+        if (await anonRefusals(env.HUB_DB, auth.key, tokenDay) >= ANON_REFUSAL_LIMIT || (findCall && await anonGlobalFinds(env.HUB_DB, tokenDay) >= ANON_DAILY_CAP)) throw new InputError('DAILY_LIMIT', 429);
+        return;
+      }
       if (!findCall) return;
       if (await refusalsToday(env.HUB_DB, auth.hash, tokenDay) >= FIND_REFUSAL_LIMIT) throw new InputError('DAILY_LIMIT', 429);
     }) as Rpc;
   } catch (error) {
-    if (findCall && !(error instanceof InputError && error.status === 429)) { await countRefusal(env.HUB_DB, auth.hash, tokenDay); return rpcError(request, null, -32602, 'INVALID_INPUT', 400); }
-    if (findCall) await bumpStat(env.HUB_DB, 'limit_hits', tokenDay);
+    const limited = error instanceof InputError && error.status === 429;
+    if ('anonymous' in auth && !limited) {
+      // Every anonymous body that fails parsing or screening costs a refusal; outside find_lesson it stays a 401.
+      await refuse();
+      return findCall ? rpcError(request, null, -32602, 'INVALID_INPUT', 400) : jsonResponse(request, { code: 'UNAUTHORIZED' }, 401);
+    }
+    if (findCall && !limited) { await refuse(); return rpcError(request, null, -32602, 'INVALID_INPUT', 400); }
+    if (findCall && !('anonymous' in auth)) await bumpStat(env.HUB_DB, 'limit_hits', tokenDay);
     return rpcError(request, null, -32700, error instanceof InputError ? error.code : 'INVALID_PARAMS', error instanceof InputError ? error.status : 400);
   }
   if (!object(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string' || (rpc.id !== undefined && rpc.id !== null && typeof rpc.id !== 'string' && typeof rpc.id !== 'number') || (rpc.params !== undefined && !object(rpc.params))) return rpcError(request, null, -32600, 'INVALID_PARAMS', 400);
   const params = rpc.params ?? {};
+  // An anonymous session may only initialize, discover and look Lessons up; anything else is as unauthenticated as before.
+  if ('anonymous' in auth && !(ANON_METHODS.includes(rpc.method) || (rpc.method === 'tools/call' && params.name === 'find_lesson'))) return jsonResponse(request, { code: 'UNAUTHORIZED' }, 401);
   const meta = object(params._meta) ? params._meta : {};
   const protocol = request.headers.get('mcp-protocol-version');
   const modern = rpc.method === 'server/discover' || 'io.modelcontextprotocol/protocolVersion' in meta || !!(protocol && protocol >= MODERN);
@@ -156,6 +177,28 @@ export async function directFetch(request: Request, env: HubEnv, auth: AuthConte
   const respond = (result: Record<string, unknown>) => jsonResponse(request, { jsonrpc: '2.0', id: rpc.id, result: modern ? { ...result, resultType: 'complete', ttlMs: 0, cacheScope: 'private', _meta: { ...(object(result._meta) ? result._meta : {}), 'io.modelcontextprotocol/serverInfo': info } } : result });
   if (rpc.method === 'server/discover') return respond({ supportedVersions: [MODERN], capabilities });
   if (rpc.method === 'initialize') return respond({ protocolVersion: VERSIONS.includes(String(params.protocolVersion)) ? params.protocolVersion : VERSIONS[0], serverInfo: info, capabilities });
+  if ('anonymous' in auth) {
+    if (rpc.method === 'tools/list') return respond({ tools: findTools });
+    if (rpc.method !== 'tools/call') return rpcError(request, rpc.id, -32601, 'METHOD_NOT_FOUND', modern ? 404 : 200);
+    let args: FindArguments;
+    try {
+      if (!object(params.arguments)) throw new FindInputError();
+      args = parseFindArguments(params.arguments);
+    } catch (error) { if (!(error instanceof FindInputError)) throw error; await refuse(); return rpcError(request, rpc.id, -32602, 'INVALID_INPUT', 400); }
+    // Stable only: the trial opt-in is refused outright and costs nothing.
+    if (args.includeTrial) return rpcError(request, rpc.id, -32001, 'FORBIDDEN', 403);
+    // The per-key count is taken first and alone; the global cap is a second atomic statement that only a granted find reaches.
+    const taken = await takeKeyFind(env.HUB_DB, auth.key, tokenDay);
+    if (taken === null || !await takeGlobalFind(env.HUB_DB, tokenDay)) return rpcError(request, rpc.id, -32602, 'DAILY_LIMIT', 429);
+    if (taken === 1) await pruneAnonUsage(env.HUB_DB, tokenDay);
+    try {
+      const result = await findLesson(args, { db: env.HUB_DB, bucket: env.SKILLS_BUCKET, audience: 'public', day: tokenDay, stats: false });
+      return respond({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result as unknown as Record<string, unknown>, isError: false });
+    } catch (error) {
+      const status = error instanceof ReleaseError ? error.status : 503;
+      return rpcError(request, rpc.id, -32603, status === 404 ? 'NOT_FOUND' : 'DELIVERY_UNAVAILABLE', modern ? status : 200);
+    }
+  }
   if (rpc.method === 'ping') return respond({});
   if (rpc.method === 'tools/list') return respond({ tools: env.HUB_AUDIENCE === 'personal' ? [] : auth.scope === 'read' || env.HUB_INTAKE_ENABLED !== 'true' ? findTools : tools });
   if (rpc.method === 'tools/call') {

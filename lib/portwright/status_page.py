@@ -177,6 +177,16 @@ def _clients_state(home: Path, user_home: Path) -> dict[str, Any]:
             "no_config": False, "host_undeclared": host_undeclared}
 
 
+def _lessons_section(home: Path, days: int, today: date) -> str:
+    from .report import collect_report, render_report_lines
+
+    report = collect_report(home, days=days, today=today)
+    parts = render_report_lines(report, "ko")
+    paragraphs = "".join(f"<p>{_e(line)}</p>" for line in parts["head"] + parts["tail"])
+    rows = [[item["summary_ko"], item["service"], item["reads"]] for item in report["top_lessons"]]
+    return paragraphs + _table(["교훈", "서비스", "읽은 횟수"], rows, "기간 안에 미리 읽은 교훈이 없습니다.")
+
+
 def render_status(home: Path, *, days: int = 30, user_home: Path | None = None, today: date | None = None) -> str:
     home = Path(home).resolve()
     today = today or date.today()
@@ -217,6 +227,7 @@ def render_status(home: Path, *, days: int = 30, user_home: Path | None = None, 
     stale = _stale_notes(home, today)
     generated = datetime.now().strftime("%Y-%m-%d %H:%M")
     sections = [
+        ("미리 읽은 교훈", _lessons_section(home, days, today)),
         ("요약", summary),
         ("호스트·Client 연결", _clients_section(home, user_home)),
         ("최근 세션", _table(["날짜", "호스트", "Client", "세션 id", "preflight", "초안"], session_rows, "기간 안에 세션이 없습니다.")),

@@ -1,6 +1,8 @@
 ---
 date: "2026-06-03"
 service: codexplain
+summary: "codexplain은 npm이 아니라 Homebrew tap으로 설치해요"
+summary_en: "codexplain: install via Homebrew tap, not npm"
 service_version: "NomaDamas/Codexplain 0.18.18 vs npm codexplain@1.0.2 (2026-06-03)"
 status: active
 distributable: true

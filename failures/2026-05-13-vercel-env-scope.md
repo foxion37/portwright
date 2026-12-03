@@ -1,6 +1,8 @@
 ---
 date: 2026-05-13
 service: vercel
+summary: "Vercel 환경변수는 세 스코프 모두 설정하거나 대상 스코프를 확인해요"
+summary_en: "Vercel env vars: set all scopes or confirm target"
 service_version: "MCP 2026-04"
 status: active
 distributable: true

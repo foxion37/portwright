@@ -1,6 +1,8 @@
 ---
 date: "2026-07-14"
 service: xcode
+summary: "iOS와 macOS 전용이면 SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD를 NO로 둬요"
+summary_en: "Set SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD to NO"
 service_version: "Xcode 26.6 (17F113)"
 status: active
 distributable: true

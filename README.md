@@ -140,6 +140,20 @@ Only the unavoidable human step should reach the user.
 
 ## Install
 
+One line (macOS or Linux, needs `git` and `python3` 3.9+):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/foxion37/portwright/main/install.sh | sh
+```
+
+It clones Portwright to `~/.local/share/portwright` (override with `PORTWRIGHT_DIR`), links `~/.local/bin/portwright`, and runs `portwright setup`. `setup` finds the agents you already have (Claude Code, Codex, Gemini CLI, Grok Build, OpenCode, Oh My Pi, Hermes), connects them, and turns on lookup of verified lessons from the public Hub. It reads only a lesson-lookup error line, screened for secrets first; pass `--no-hub` to `portwright setup` to leave that off. Re-run the same line to update.
+
+DeepSeek: use OpenCode or Claude Code (see [install/adapters/deepseek.md](install/adapters/deepseek.md)).
+
+Already cloned Portwright by hand? Run `"$PW/bin/portwright" setup` instead.
+
+### Install manually
+
 Start with [install/README.md](install/README.md).
 
 Short version:
@@ -152,8 +166,10 @@ Short version:
    - [Gemini CLI](install/adapters/gemini-cli.md)
    - [Cursor](install/adapters/cursor.md)
    - [OpenCode](install/adapters/opencode.md)
+   - [Grok Build](install/adapters/grok.md)
    - [Oh My Pi](install/adapters/oh-my-pi.md)
    - [VS Code Copilot](install/adapters/vscode.md)
+   - DeepSeek: [via OpenCode or Claude Code](install/adapters/deepseek.md)
 3. Run the matching install command, for example:
 
 ```sh
@@ -339,7 +355,7 @@ The output line becomes `Profile: demo-app (github example-org, env none, db sql
 | **Notes MCP** (`portwright`) | `"$PW/bin/portwright" mcp --home "$PORTWRIGHT_HOME"` | `preflight`, `get_note`, `status` | no note edits; like the CLI, `preflight` appends a local usage record under `_local/` (gitignored; `review` reads it; deleting it breaks nothing) |
 | **Skills MCP** (`portwright-skills`) | `"$PW/bin/portwright" skills serve --home "$PORTWRIGHT_HOME"` | `search_skills`, `load_skill`, `read_skill_file`, `create_skill`, `update_skill` | `create_skill` and `update_skill` write to your local skill folders |
 
-Both are local stdio servers with no network listener. Use the generic command/arguments in the [install guide](install/README.md) and your Client's own MCP documentation to register them. For Claude Code, Oh My Pi and Codex, `client install`/`portwright sync` register both servers for you (`~/.claude.json`, `~/.omp/agent/mcp.json`, a managed region in `~/.codex/config.toml`) and `client doctor` reports `mcp=ok|missing|stale`. To see the Notes MCP work without a Client:
+Both are local stdio servers with no network listener. Use the generic command/arguments in the [install guide](install/README.md) and your Client's own MCP documentation to register them. For Claude Code, Oh My Pi, Codex, Gemini CLI, OpenCode and Grok Build, `client install`/`portwright sync` register both servers for you (`~/.claude.json`, `~/.omp/agent/mcp.json`, a managed region in `~/.codex/config.toml`, `~/.gemini/settings.json`, `~/.config/opencode/opencode.json`, a managed region in `~/.grok/config.toml`) and `client doctor` reports `mcp=ok|missing|stale`. To see the Notes MCP work without a Client:
 
 ```sh
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}' | "$PW/bin/portwright" mcp --home "$PORTWRIGHT_HOME"

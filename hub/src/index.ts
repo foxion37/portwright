@@ -1,6 +1,7 @@
 import { jsonResponse, corsHeaders } from './http.ts';
 import { authenticate, HubError } from './auth.ts';
 import { directFetch } from './direct.ts';
+import { anonymousContext } from './anon.ts';
 import { adminFetch } from './admin.ts';
 
 export type HubEnv = {
@@ -10,6 +11,9 @@ export type HubEnv = {
   HUB_ORG: string;
   HUB_INTAKE_ENABLED: string;
   HUB_MONTHLY_CAP_MICROUSD: string;
+  /** `true` switches on anonymous find_lesson (public audience only); needs HUB_ANON_SALT. Both optional. */
+  HUB_ANON_FIND?: string;
+  HUB_ANON_SALT?: string;
 };
 
 export default {
@@ -25,6 +29,10 @@ export default {
     if (pathname === '/mcp' && request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(request) });
     if (pathname !== '/mcp' && pathname !== '/sync' && !pathname.startsWith('/admin/')) return jsonResponse(request, { code: 'NOT_FOUND' }, 404);
     try {
+      if (pathname === '/mcp') {
+        const anonymous = await anonymousContext(request, env);
+        if (anonymous) return await directFetch(request, env, anonymous);
+      }
       const auth = await authenticate(request, env);
       if (pathname.startsWith('/admin/')) return await adminFetch(request, env, auth, cap);
       return await directFetch(request, env, auth);

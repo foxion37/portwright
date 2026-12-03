@@ -1,6 +1,8 @@
 ---
 date: 2026-09-14
 service: notion
+summary: "Notion 중첩 children은 블록 타입 객체 안에 넣어요"
+summary_en: "Notion: nest children inside the block type object"
 service_version: REST API 2026-03-11
 status: active
 distributable: true

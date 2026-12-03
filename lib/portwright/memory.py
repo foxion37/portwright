@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
-from .contracts import ContractCatalog, Issue, SERVICE_ID_RE
+from .contracts import ContractCatalog, Issue, SERVICE_ID_RE, summary_issues
 from .sessions import current_session, provenance_for, record_draft
 
 
@@ -103,6 +103,8 @@ provenance: {provenance}
 date: "{stamp}"
 service: {service_id}
 service_version: "<TODO affected version>"
+summary: "<TODO 한국어 한 문장, ~해요체, 60자 이하, 다음에 할 일>"
+summary_en: "<TODO English, 50 chars or less, imperative>"
 status: active
 distributable: false
 provenance: {provenance}
@@ -190,6 +192,9 @@ unconfirmed
             return MemoryResult(draft, issues=tuple(issues))
         note = self.catalog.validate_note(draft, promotion=True)
         issues.extend(note.issues)
+        if note.kind == "failure":  # a promoted Lesson must pass `portwright check` where it lands
+            destination = "tracked" if note.data.get("distributable") is True else "private"
+            issues.extend(summary_issues(note, destination))
         text = draft.read_text(encoding="utf-8")
         for pattern in SECRET_PATTERNS:
             if pattern.search(text):

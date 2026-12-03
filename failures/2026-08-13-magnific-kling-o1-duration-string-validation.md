@@ -1,6 +1,8 @@
 ---
 date: "2026-08-13"
 service: magnific
+summary: "Kling O1 Pro의 duration은 JSON 문자열로 보내요"
+summary_en: "Kling O1 Pro: send duration as a string"
 service_version: "Magnific Kling O1 Pro REST API 2026-08-13"
 status: active
 distributable: true

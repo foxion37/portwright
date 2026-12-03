@@ -1,6 +1,8 @@
 ---
 date: 2026-09-11
 service: blender
+summary: "Blender 5.2는 렌더 엔진을 BLENDER_EEVEE로 지정해요"
+summary_en: "Blender 5.2: use BLENDER_EEVEE engine ID"
 service_version: Blender 5.2.1 LTS
 status: active
 distributable: true

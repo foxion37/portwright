@@ -1,6 +1,8 @@
 ---
 date: 2026-08-15
 service: figma
+summary: "호스팅 use_figma에서는 saveVersionHistoryAsync를 호출하지 않아요"
+summary_en: "Hosted use_figma: skip saveVersionHistoryAsync"
 service_version: "official hosted use_figma, 2026-08-15"
 status: active
 distributable: true

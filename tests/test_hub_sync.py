@@ -55,6 +55,7 @@ class HubTests(unittest.TestCase):
         self.current = response([entry()])
         self.next = None
         self.hits = []
+        self.posted = []
         self.require_hub_agent = False
         owner = self
 
@@ -83,8 +84,13 @@ class HubTests(unittest.TestCase):
                     return
                 owner.hits.append((self.path, self.headers.get("Authorization")))
                 request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                receipt = {"jsonrpc": "2.0", "id": request["id"], "result": {
-                    "content": [{"type": "text", "text": json.dumps({"accepted": True})}], "isError": False}}
+                owner.posted.append(request)
+                if request["params"]["name"] == "find_lesson":
+                    result = {"content": [{"type": "text", "text": "{}"}], "isError": False, "structuredContent": {
+                        "untrusted": True, "notice": "n", "candidates": [{"note_id": "failure/x", "grade": "stable", "extra": "dropped"}]}}
+                else:
+                    result = {"content": [{"type": "text", "text": json.dumps({"accepted": True})}], "isError": False}
+                receipt = {"jsonrpc": "2.0", "id": request["id"], "result": result}
                 body = json.dumps(receipt).encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
@@ -708,6 +714,78 @@ class HubTests(unittest.TestCase):
         os.environ.pop("PORTWRIGHT_TEST_HUB_TOKEN")
         self.assertEqual(self.sync(offline=True)["status"], "offline")
         self.assertEqual(len(self.hits), received)
+
+    def anonymize(self):
+        """Hub items without token_env: the anonymous, lookup-only configuration `setup` writes."""
+        config = self.home / "_local/hub/config.json"
+        data = json.loads(config.read_text())
+        for item in data["hubs"].values():
+            del item["token_env"]
+        config.write_text(json.dumps(data))
+
+    def test_anonymous_hub_finds_without_authorization_or_trial_opt_in(self):
+        from portwright.hub_sync import config, find_remote
+        self.anonymize()
+        self.assertEqual(config(self.home)[0], "public")
+        # The token variable is set in this process; an anonymous item must not pick it up.
+        found = find_remote(self.home, {"service_id": "acme", "error_text": "boom happened", "include_trial": True})
+        self.assertEqual(found["status"], "ok")
+        self.assertEqual(found["result"]["candidates"], [{"note_id": "failure/x", "grade": "stable"}])
+        self.assertEqual(self.hits, [("/mcp", None)])
+        self.assertEqual(self.posted[0]["params"]["arguments"], {"service_id": "acme", "error_text": "boom happened"})
+
+    def test_token_configured_hub_still_sends_bearer_and_trial_opt_in(self):
+        from portwright.hub_sync import find_remote
+        found = find_remote(self.home, {"service_id": "acme", "error_text": "boom happened", "include_trial": True})
+        self.assertEqual(found["status"], "ok")
+        self.assertEqual(self.hits, [("/mcp", "Bearer fixture-access")])
+        self.assertEqual(self.posted[0]["params"]["arguments"]["include_trial"], True)
+
+    def test_token_configured_but_unset_or_empty_is_token_missing_without_network(self):
+        from portwright.hub_sync import find_remote
+        args = {"service_id": "acme", "error_text": "boom happened"}
+        os.environ.pop("PORTWRIGHT_TEST_HUB_TOKEN")
+        self.assertEqual(find_remote(self.home, args), {"status": "token_missing", "hub": "public", "result": None})
+        os.environ["PORTWRIGHT_TEST_HUB_TOKEN"] = ""
+        self.assertEqual(find_remote(self.home, args)["status"], "token_missing")
+        self.assertEqual(self.hits, [])
+
+    def test_token_env_is_optional_but_a_present_one_is_still_validated(self):
+        from portwright.hub_sync import config
+        path = self.home / "_local/hub/config.json"
+        for bad in ("lower-case", "", None, 7):
+            data = json.loads(path.read_text())
+            data["hubs"]["public"]["token_env"] = bad
+            path.write_text(json.dumps(data))
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                config(self.home)
+
+    def test_anonymous_hub_sync_is_refused_with_exit_2_and_no_network(self):
+        from contextlib import redirect_stderr
+        from portwright.cli import main
+        self.anonymize()
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = main(["hub", "sync", "--home", str(self.home)])
+        self.assertEqual(rc, 2)
+        self.assertIn("hub sync needs an invite token; anonymous access covers lesson lookup only", err.getvalue())
+        self.assertEqual(self.hits, [])
+
+    def test_anonymous_hub_does_not_break_mcp_and_offers_lookup_only(self):
+        self.anonymize()
+        out = io.StringIO()
+        requests = [{"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                    {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "submit_lesson", "arguments": {}}},
+                    {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "find_lesson", "arguments": {
+                        "service_id": "acme", "error_text": "boom happened"}}}]
+        serve(self.home, stdin=io.StringIO("\n".join(map(json.dumps, requests)) + "\n"), stdout=out)
+        listed, submitted, looked_up = map(json.loads, out.getvalue().splitlines())
+        names = [tool["name"] for tool in listed["result"]["tools"]]
+        self.assertIn("find_lesson", names)
+        self.assertFalse({"submit_lesson", "confirm_lesson", "report_failure"} & set(names))
+        self.assertIn("error", submitted)
+        self.assertFalse(looked_up["result"]["isError"])
+        self.assertEqual(self.hits, [("/mcp", None)])
 
 
 if __name__ == "__main__":

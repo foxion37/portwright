@@ -1,6 +1,8 @@
 ---
 date: 2026-06-19
 service: github
+summary: "gh api로 조회할 때는 -X GET과 URL 쿼리로 필터를 넘겨요"
+summary_en: "gh api reads: use -X GET with URL filters"
 service_version: "GitHub CLI gh api (2026-06, exact version unrecorded)"
 status: active
 distributable: true

@@ -335,6 +335,7 @@ class AdapterPackagingTests(unittest.TestCase):
         "codex",
         "cursor",
         "gemini-cli",
+        "grok",
         "hermes",
         "oh-my-pi",
         "opencode",

@@ -88,7 +88,7 @@ class PreflightSurfaceParityTests(unittest.TestCase):
             self.assertEqual(_unstamped(rows[0]), _unstamped(rows[1]))
             self.assertEqual(
                 set(rows[0]),
-                {"date", "ts", "service", "profile", "freshness", "tier", "intent", "procedure"},
+                {"date", "ts", "service", "profile", "freshness", "tier", "intent", "procedure", "state", "lessons"},
             )
             self.assertEqual(rows[0]["service"], "acme")
             self.assertEqual(rows[0]["intent"], "call")

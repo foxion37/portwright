@@ -1,6 +1,8 @@
 ---
 date: "2026-06-20"
 service: google-drive
+summary: "Drive 403 accessNotConfigured면 프로젝트 소유 계정으로 Drive API를 켜요"
+summary_en: "Drive 403 accessNotConfigured: enable Drive API"
 service_version: "Drive API v3 / service-account upload to Shared Drive"
 status: active
 distributable: true

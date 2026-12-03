@@ -1,5 +1,7 @@
 ---
 service: supabase
+summary: "npx에는 --loglevel silent를 붙이고 노출된 비밀번호는 교체해요"
+summary_en: "npx supabase: use --loglevel silent, rotate leaks"
 date: 2026-07-26
 service_version: "Supabase CLI via npx (2026-07, exact version unrecorded)"
 status: active

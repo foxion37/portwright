@@ -36,7 +36,7 @@ LITERALS = {"lifecycle": "LIFECYCLE OK", "secrets": "SECRETS OK",
             "injection": "INJECTION OK", "recall": "RECALL OK",
             "budget": "BUDGET OK", "idempotency": "IDEMPOTENCY OK",
             "isolation": "ISOLATION OK", "reachable": "PERSONAL OK",
-            "find": "FIND OK"}
+            "find": "FIND OK", "anon": "ANON OK"}
 TOKENS = {"read": "HUB_TEST_READ_TOKEN", "a": "HUB_TEST_SUBMIT_A_TOKEN",
           "b": "HUB_TEST_SUBMIT_B_TOKEN", "c": "HUB_TEST_SUBMIT_C_TOKEN",
           "operator": "HUB_TEST_OPERATOR_TOKEN",
@@ -44,6 +44,9 @@ TOKENS = {"read": "HUB_TEST_READ_TOKEN", "a": "HUB_TEST_SUBMIT_A_TOKEN",
           "personal": "HUB_TEST_PERSONAL_READ_TOKEN"}
 EVIDENCE = ("HUB_VERIFY_CLOUDFLARE_TOKEN", "HUB_VERIFY_GITHUB_TOKEN",
             "HUB_VERIFY_ACCOUNT_ID", "HUB_VERIFY_COMMONS")
+# The fields an anonymous find_lesson candidate may carry, exactly (no submitter or token data).
+ANON_CANDIDATE_FIELDS = {"note_id", "revision", "grade", "match", "score", "service_version",
+                         "error_line", "root_cause", "fix", "truncated"}
 POLL_SECONDS = 5
 # The commons runner is shared and runs one job at a time; jobs from other repositories
 # have held a dispatched run in the queue for more than 5 minutes (2026-12-01).
@@ -229,7 +232,9 @@ COLUMNS = {
     "tokens": ("hash", "org", "scope", "expires", "lineage_id", "revoked", "created"),
     "find_refusals": ("token_hash", "day", "count"),
     "find_stats": ("day", "finds", "exact_hits", "similar_hits", "empty_results", "trial_opt_ins",
-                   "refusals", "limit_hits", "duplicate_refusals", "distinct_accepted", "lookup_failures"),
+                   "refusals", "limit_hits", "duplicate_refusals", "distinct_accepted", "lookup_failures",
+                   "anon_finds"),
+    "anon_usage": ("key_hash", "day", "finds", "refusals"),
 }
 
 
@@ -2049,14 +2054,11 @@ class Hub:
             payload.update(note_id=note_id, expected_revision=expected_revision)
         return payload
 
-    def scenario_find(self):
-        """FIND (CR 2026-12-02): stable found without opt-in, trial only with it, exact and
-        reworded-similar hits, recalled hidden then a same-signature submission allowed,
-        unrelated empty, duplicate refused with note_id, distinct_from must cover every match,
-        target_note_id bypasses, and results are untrusted."""
+    def find_fixtures(self):
+        """The fixed Lessons FIND and ANON share: error lines, cited pages and observed outcomes."""
         # Plain, real error lines: a per-run marker in the text pushed the judge's `personal` score over
-        # its threshold (0.14 on 2026-12-02). Leftovers of an incomplete teardown are detected below
-        # instead, before anything is submitted.
+        # its threshold (0.14 on 2026-12-02). Leftovers of an incomplete teardown are detected by the
+        # scenarios instead, before anything is submitted.
         first_line = "fatal: not a git repository (or any of the parent directories): .git"
         # https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives
         # "Snapshots don't contain the entire repository history. If you want the entire history, you can
@@ -2085,7 +2087,6 @@ class Hub:
         # a Large File Storage wording was held at supported 0.78 on 2026-12-02.
         second_line = ("410 Gone: the API version named in the X-GitHub-Api-Version header "
                        "is no longer supported")
-        similar_line = "X-GitHub-Api-Version header is no longer supported"
         second_base = {
             "doc_url": "https://docs.github.com/en/rest/about-the-rest-api/api-versions",
             "root_cause": "The request named an API version that is no longer supported in the "
@@ -2095,7 +2096,20 @@ class Hub:
             "action": "Resent the request with the header X-GitHub-Api-Version:2026-03-10 as in the "
                       "documented curl example",
             "outcome": "The request no longer received 410 Gone and the endpoint returned its normal response"}
-        unrelated = "ENOSPC: no space left on device while writing the cache"
+        return {"first_line": first_line, "first_base": first_base, "wrong_folder_base": wrong_folder_base,
+                "second_line": second_line, "second_base": second_base,
+                "similar_line": "X-GitHub-Api-Version header is no longer supported",
+                "unrelated": "ENOSPC: no space left on device while writing the cache"}
+
+    def scenario_find(self):
+        """FIND (CR 2026-12-02): stable found without opt-in, trial only with it, exact and
+        reworded-similar hits, recalled hidden then a same-signature submission allowed,
+        unrelated empty, duplicate refused with note_id, distinct_from must cover every match,
+        target_note_id bypasses, and results are untrusted."""
+        fx = self.find_fixtures()
+        first_line, first_base, wrong_folder_base = fx["first_line"], fx["first_base"], fx["wrong_folder_base"]
+        second_line, second_base = fx["second_line"], fx["second_base"]
+        similar_line, unrelated = fx["similar_line"], fx["unrelated"]
         for line in (first_line, second_line):
             if any(c.get("match") == "exact" for c in self.find_lesson(line, include_trial=True)):
                 raise Blocked("find-leftover-present")
@@ -2196,6 +2210,118 @@ class Hub:
         update = self.submit(revision)
         require(self.drain(update["intake_id"])["state"] == "published",
                 "find-target-note-refused")
+
+    def seed_find_lessons(self, fx):
+        """The FIND setup: the first Lesson published and promoted to stable, the second published and
+        left trial. Returns their note ids (stable, trial)."""
+        for line in (fx["first_line"], fx["second_line"]):
+            if any(c.get("match") == "exact" for c in self.find_lesson(line, include_trial=True)):
+                raise Blocked("find-leftover-present")
+        first = self.submit(self.find_note(fx["first_line"], fx["first_base"]))
+        intake = self.drain(first["intake_id"])
+        require(intake["state"] == "published", "anon-first-not-published")
+        stable, revision = intake["note_id"], intake["revision"]
+        for role in ("a", "b", "c"):
+            self.tool("confirm_lesson", {"note_id": stable, "revision": revision,
+                                         "success_evidence": {"action": fx["first_base"]["action"],
+                                                              "outcome": fx["first_base"]["outcome"]}}, role)
+        self.drain(first["intake_id"])
+        self.review(stable, revision, "promote", "lineages_pending_review")
+        self.drain(first["intake_id"])
+        self.await_git(stable, revision, "stable")
+        second = self.submit(self.find_note(fx["second_line"], fx["second_base"], submit_line=False))
+        second_intake = self.drain(second["intake_id"])
+        require(second_intake["state"] == "published", "anon-second-not-published")
+        return stable, second_intake["note_id"]
+
+    def anon_request(self, http_method, path, raw=None):
+        """A request with no Authorization header at all. Bounded in-memory body, never logged."""
+        url = self.origin + path
+        if not url.startswith("https://"):
+            raise Blocked("https-required")
+        headers = {"Accept": "application/json", "User-Agent": "portwright-hub/2.2"}
+        if raw is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, method=http_method, headers=headers, data=raw)
+        limit = 1024 * 1024
+        try:
+            with OPEN(req, timeout=30) as response:
+                status, body = response.status, response.read(limit + 1)
+        except urllib.error.HTTPError as exc:
+            try:
+                status, body = exc.code, exc.read(limit + 1)
+            finally:
+                exc.close()
+        except OSError:  # URLError, timeouts, and resets raised while reading
+            raise Blocked("http-unavailable") from None
+        if len(body) > limit:
+            raise Blocked("response-incomplete")
+        return status, body.decode("utf-8", errors="replace")
+
+    def anon_call(self, method, params):
+        """One JSON-RPC call to /mcp without a token; returns (status, body text)."""
+        raw = json.dumps({"jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": method, "params": params},
+                         ensure_ascii=False).encode()
+        return self.anon_request("POST", "/mcp", raw)
+
+    def anon_find(self, error_text, **extra):
+        """(status, parsed result) of an anonymous find_lesson call; result is None unless it answered."""
+        status, text = self.anon_call("tools/call", {"name": "find_lesson", "arguments": {
+            "service_id": "github", "error_text": error_text, **extra}})
+        try:
+            body = json.loads(text)
+        except ValueError:
+            return status, None
+        result = body.get("result") if isinstance(body, dict) else None
+        structured = result.get("structuredContent") if isinstance(result, dict) else None
+        return status, structured if isinstance(structured, dict) else None
+
+    def scenario_anon(self):
+        """ANON (CR 2026-12-03): without a token only stable Lessons are found, with exactly the
+        Candidate fields; trial is never visible and cannot be requested; every other method and
+        tool, and /sync, stay 401; a secret is refused without echo; D1 holds hashes and counts only.
+        Quota exhaustion (the 61st find, the global cap) is covered by the Worker's own tests."""
+        fx = self.find_fixtures()
+        stable, trial = self.seed_find_lessons(fx)
+        status, text = self.anon_call("tools/list", {})
+        try:
+            tools = json.loads(text)["result"]["tools"]
+        except (ValueError, KeyError, TypeError):
+            tools = None
+        require(status == 200 and isinstance(tools, list)
+                and [tool.get("name") for tool in tools if isinstance(tool, dict)] == ["find_lesson"],
+                "anon-tools-not-find-only")
+        code, found = self.anon_find(fx["first_line"])
+        require(code == 200 and found is not None and found.get("untrusted") is True, "anon-find-unavailable")
+        exact = next((c for c in found.get("candidates", []) if isinstance(c, dict) and c.get("note_id") == stable), None)
+        require(exact is not None and exact.get("match") == "exact" and exact.get("grade") == "stable",
+                "anon-stable-not-found")
+        require(set(exact) == ANON_CANDIDATE_FIELDS, "anon-candidate-fields-differ")
+        code, found = self.anon_find(fx["second_line"])
+        require(code == 200 and found is not None
+                and all(c.get("note_id") != trial for c in found.get("candidates", []) if isinstance(c, dict)),
+                "anon-trial-visible")
+        code, _ = self.anon_find(fx["second_line"], include_trial=True)
+        require(code == 403, "anon-trial-opt-in-allowed")
+        for method, params in (("tools/call", {"name": "submit_lesson", "arguments": {}}), ("resources/list", {})):
+            code, _ = self.anon_call(method, params)
+            require(code == 401, "anon-other-method-allowed")
+        code, _ = self.anon_request("GET", "/sync")
+        require(code == 401, "anon-sync-allowed")
+        cases = json.loads(_corpus("secrets-corpus.json").read_text())["cases"]
+        sample = min((assemble(case["parts"]) for case in cases if case["expect"] == "reject"), key=len)
+        status, text = self.anon_call("tools/call", {"name": "find_lesson", "arguments": {
+            "service_id": "github", "error_text": sample}})
+        require(status == 400 and sample not in text, "anon-secret-not-refused")
+        day = int(time.time() // 86400)
+        rows = self.rows("anon_usage", f"day >= {day - 1}", ("key_hash", "day", "finds", "refusals"))
+        require(bool(rows) and all(re.fullmatch(r"[0-9a-f]{64}", str(row.get("key_hash"))) for row in rows),
+                "anon-key-not-hash")
+        # An address would carry '.' (IPv4) or ':' (IPv6); no stored value may.
+        require(all(not re.search(r"[.:]", str(value)) for row in rows for value in row.values()),
+                "anon-usage-holds-address")
+        require(any(row.get("finds", 0) >= 2 and row.get("refusals", 0) >= 1 for row in rows),
+                "anon-usage-not-counted")
 
     def scenario_budget(self):
         published = self.submit(self.note())
@@ -2305,9 +2431,9 @@ def required_env(hub, scenario):
     else:
         names += list(EVIDENCE) + ["HUB_VERIFY_WRANGLER_CONFIG", "HUB_VERIFY_COMMONS_REPO",
                                    TOKENS["operator"], TOKENS["read"], TOKENS["a"]]
-        if scenario in ("lifecycle", "recall", "budget", "find"):
+        if scenario in ("lifecycle", "recall", "budget", "find", "anon"):
             names += [TOKENS["b"]]
-        if scenario in ("lifecycle", "recall", "find"):
+        if scenario in ("lifecycle", "recall", "find", "anon"):
             names += [TOKENS["c"]]
         if scenario in ("isolation",):
             names += [TOKENS["other"], "HUB_OTHER_ORIGIN", "HUB_VERIFY_WORKER",

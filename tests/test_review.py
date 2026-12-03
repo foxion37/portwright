@@ -102,7 +102,7 @@ class ReviewTest(unittest.TestCase):
             record(home, service="acme", profile="p", freshness="fresh", tier="auto", intent="call",
                    procedure="services/acme.md", cwd="/tmp/private-project", token="shh")
             row = json.loads((session_for(home).directory / "ledger.jsonl").read_text(encoding="utf-8").strip())
-        self.assertEqual(set(row), {"date", "ts", "service", "profile", "freshness", "tier", "intent", "procedure"})
+        self.assertEqual(set(row), {"date", "ts", "service", "profile", "freshness", "tier", "intent", "procedure", "state", "lessons"})
 
     def test_corrupt_ledger_line_is_skipped_not_fatal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

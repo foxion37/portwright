@@ -1,6 +1,8 @@
 ---
 date: "2026-07-14"
 service: xcode
+summary: "Simulator 테스트 전에 iOS runtime을 xcodebuild로 내려받아요"
+summary_en: "Simulator: download iOS runtime before testing"
 service_version: "Xcode 26.6 (17F113)"
 status: active
 distributable: true

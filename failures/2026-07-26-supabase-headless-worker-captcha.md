@@ -1,5 +1,7 @@
 ---
 service: supabase
+summary: "CAPTCHA는 켜 둔 채 매직링크 토큰과 refresh_token으로 워커를 인증해요"
+summary_en: "Headless worker: magic link, then refresh_token"
 date: 2026-07-26
 service_version: "Supabase Auth (GoTrue) password grant, 2026-07"
 status: active

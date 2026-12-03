@@ -1,6 +1,8 @@
 ---
 date: "2026-09-02"
 service: 1password
+summary: "op item list는 URL의 query와 fragment를 지운 뒤 분석해요"
+summary_en: "op item list: strip URL query and fragment"
 service_version: "1Password CLI 2.35.0"
 status: active
 distributable: true

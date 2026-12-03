@@ -1,6 +1,8 @@
 ---
 date: 2026-05-31
 service: composio
+summary: "Composio 세션을 만들 때 쓸 앱 툴킷을 toolkits에 함께 넣어요"
+summary_en: "Composio: put app toolkits in session toolkits"
 service_version: "composio 1.0.0-rc2 SDK / Tool Router"
 status: active
 distributable: true

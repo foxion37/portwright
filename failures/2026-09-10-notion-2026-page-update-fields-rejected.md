@@ -1,6 +1,8 @@
 ---
 date: 2026-09-10
 service: notion
+summary: "블록 중간 삽입은 새 페이지로 만들고 휴지통은 in_trash를 써요"
+summary_en: "Notion 2026: use in_trash, not archived or after"
 service_version: REST API 2026-03-11
 status: active
 distributable: true

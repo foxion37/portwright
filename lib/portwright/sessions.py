@@ -49,7 +49,7 @@ LOCAL_DIR = "_local"
 ACTIVE_DIR = "active-sessions"
 LEGACY_SOURCE = "usage.jsonl"
 MAX_HOPS = 32
-LEDGER_KEYS = ("service", "profile", "freshness", "tier", "intent", "procedure")
+LEDGER_KEYS = ("service", "profile", "freshness", "tier", "intent", "procedure", "state", "lessons")
 
 _DATE_DIR = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _EXIT_HOOKS: dict[str, Callable[[], None]] = {}

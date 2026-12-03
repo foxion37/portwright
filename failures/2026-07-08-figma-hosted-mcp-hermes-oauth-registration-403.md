@@ -1,6 +1,8 @@
 ---
 date: 2026-07-08
 service: figma
+summary: "OAuth 등록이 403이면 Figma Desktop 로컬 MCP를 쓰고 호스팅 서버는 꺼요"
+summary_en: "Figma OAuth 403: use local Dev Mode MCP"
 service_version: "hosted mcp.figma.com/mcp + Hermes MCP client, 2026-07-08"
 status: active
 distributable: true

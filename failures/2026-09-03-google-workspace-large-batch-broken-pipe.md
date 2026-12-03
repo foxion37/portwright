@@ -1,6 +1,8 @@
 ---
 date: "2026-09-03"
 service: google-workspace
+summary: "대량 Sheets 요청은 새 client로 25건씩 나눠 batchUpdate해요"
+summary_en: "Large Sheets batch: new client, 25 requests each"
 service_version: "Sheets API v4 via google-api-python-client and httplib2"
 status: active
 distributable: true

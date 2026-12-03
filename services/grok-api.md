@@ -19,6 +19,10 @@ distributable: true
 ## 한 줄 요약
 SpaceXSI(구 xAI)의 Grok 모델을 OpenAI 호환 REST API로 호출한다. 텍스트 생성은 Responses API가 기본 인터페이스이며, 추론용 키는 최소 권한으로 만들고 런타임에만 넣는다.
 
+## 사용 현황 (2026-12-04)
+- OpenBot의 Grok provider는 2026-12-03에 껐다(사용량 화면 용도만 남김). OpenBot 모델 목록에서 Grok을 기대하지 않는다.
+- 맥미니의 Grok 로그인은 Grok Bot 앱용이라 그대로 둔다. provider를 껐다고 로그아웃하지 않는다.
+
 ## 정답 절차
 1. 기존 `XAI_API_KEY`나 1Password 항목이 있는지 먼저 확인한다. 이미 있으면 새 키를 요구하지 않는다.
 2. 키가 없을 때만 사용자가 SpaceXSI Console에서 계정과 결제를 확인하고 추론에 필요한 최소 권한 키를 만든다. 키는 보안 저장소에만 넣는다.

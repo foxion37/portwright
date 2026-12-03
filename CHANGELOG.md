@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-04
+
+### Added
+- One-line install: `curl -fsSL https://raw.githubusercontent.com/foxion37/portwright/main/install.sh | sh` clones Portwright to `~/.local/share/portwright`, links `~/.local/bin/portwright` (an existing link elsewhere is left alone) and runs the new `portwright setup`. Re-running it updates the install.
+- `portwright setup` finds the agents you already have by their config directory (Claude Code, Codex, Gemini CLI, Grok Build, OpenCode, Oh My Pi, Hermes), adds only newly found ones to this host in `portwright.json`, connects them, and turns on lookup of verified lessons from the public Hub (`--no-hub` leaves it off). It never writes usage records.
+- Lessons carry a one-line summary of what to do next time: `summary` (Korean, at most 60 characters) and a shorter `summary_en` (at most 50). Preflight prints it as `→ <summary>` under each lesson, and the agent instructions say to tell the user that line before acting. Every tracked lesson has both; `portwright check` requires them on tracked lessons, and `memory promote` blocks a draft until they are filled.
+- `portwright report` says in plain words how often your agent checked Portwright notes before using a tool, how often it read an earlier failure's lesson first, which lessons, and how many lessons are new. Also as `report --json`, a section on the status page (`report --open`) and an MCP `report` tool (private lessons hidden unless `include_private` is true).
+- `portwright notify` sends that report to Discord, Slack or Telegram webhooks named in `_local/notify.json` (URLs and tokens come from environment variables). Text with a secret-like value is never sent, private lessons are hidden, and nothing is scheduled for you: `notify --print-schedule` prints one crontab line.
+- Gemini CLI and OpenCode now get both MCP servers registered automatically; Grok Build is a new Client (`~/.grok/AGENTS.md` plus `~/.grok/config.toml`). A commented `opencode.json` or an `opencode.jsonc` is never rewritten; the `opencode mcp add` commands are printed instead. DeepSeek: use OpenCode or Claude Code (`install/adapters/deepseek.md`).
+- Public Hub: `find_lesson` works without a token for verified (stable) Lessons only, at most 60 lookups per address per day and 20,000 a day in total. Addresses are kept only as a salted daily hash (IPv6 by its /64). Submitting and confirming stay invite-only. D1 migration `0005_anon_usage.sql`; verifier scenario `anon`.
+
+### Changed
+- The usage ledger records each preflight's state and the lessons it showed.
+- A Hub config entry may omit `token_env`: lesson lookup then goes out without a token, and `hub sync` refuses with exit 2.
+- `bin/portwright` resolves symlinks, so a linked launcher finds its checkout.
+
 ## [4.5.1] - 2026-12-03
 
 ### Fixed

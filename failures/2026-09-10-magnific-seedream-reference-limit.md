@@ -1,6 +1,8 @@
 ---
 date: "2026-09-10"
 service: magnific
+summary: "Seedream 5 Pro 참조 이미지는 확장 후 합계를 10개 이하로 둬요"
+summary_en: "Seedream: keep resolved references to 10 max"
 service_version: "Magnific Seedream 5 Pro MCP 2026-09-10"
 status: active
 distributable: true

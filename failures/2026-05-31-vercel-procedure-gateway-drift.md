@@ -1,6 +1,8 @@
 ---
 date: 2026-05-31
 service: vercel
+summary: "Vercel은 게이트웨이 없이 네이티브 MCP로 연결하고 cwd 링크를 확인해요"
+summary_en: "Vercel: use native MCP, check cwd project link"
 service_version: "Vercel MCP 2026-05 / portwright v1 (no gateway)"
 status: active
 distributable: true

@@ -1,6 +1,8 @@
 ---
 date: 2026-06-03
 service: github
+summary: "gh api graphql 배열 변수는 -F 'listIds[]=값'을 반복해 넘겨요"
+summary_en: "gh api graphql arrays: repeat -F key[]=value"
 service_version: "GitHub CLI gh api graphql / GraphQL UserList mutation"
 status: active
 distributable: true

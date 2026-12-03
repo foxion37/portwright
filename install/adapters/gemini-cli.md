@@ -1,8 +1,9 @@
 # Adapter — Gemini CLI
 
-Gemini CLI reads `~/.gemini/GEMINI.md` as its always-read instruction file.
+Gemini CLI reads `~/.gemini/GEMINI.md` as its always-read instruction file and
+starts the MCP servers listed under `mcpServers` in `~/.gemini/settings.json`.
 
-`$PW` is the absolute path of your clone, as set in the [install guide](../README.md) (`PW=...`); always quote it, e.g. `"$PW/bin/portwright"`. The installed text records that path, so re-run install after moving the clone. This adapter installs guidance only; it does not register an MCP server or launch the Client.
+`$PW` is the absolute path of your clone, as set in the [install guide](../README.md) (`PW=...`); always quote it, e.g. `"$PW/bin/portwright"`. The installed text records that path, so re-run install after moving the clone. This adapter installs the managed block and registers the two Portwright MCP servers (`portwright`, `portwright-skills`); it does not launch the Client.
 
 ## Install
 
@@ -17,11 +18,15 @@ The Client adapter installs or updates the canonical managed block exactly once:
 <!-- portwright:end -->
 ```
 
+It also adds the two `command`/`args` entries to `mcpServers` in `~/.gemini/settings.json`. Other keys and servers are preserved and a backup is written first. If the file is not valid JSON, install stops without changing anything.
+
 ## Verify
 
 ```sh
 "$PW/bin/portwright" client doctor gemini-cli
 ```
+
+The output shows `managed-blocks=1` and `mcp=ok`.
 
 ## Remove
 
@@ -29,4 +34,4 @@ The Client adapter installs or updates the canonical managed block exactly once:
 "$PW/bin/portwright" client remove gemini-cli
 ```
 
-Text outside the managed block is preserved.
+Text outside the managed block and every other `mcpServers` entry is preserved.

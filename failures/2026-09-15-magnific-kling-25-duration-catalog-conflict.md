@@ -1,6 +1,8 @@
 ---
 date: "2026-09-15"
 service: magnific
+summary: "kling-25는 5초나 10초로 만들고 필요하면 후작업으로 길이를 맞춰요"
+summary_en: "kling-25: use 5 or 10 seconds, retime afterward"
 service_version: "Native Magnific MCP, Kling 2.5 catalog observed 2026-09-15"
 status: active
 distributable: true

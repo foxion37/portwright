@@ -1,6 +1,8 @@
 ---
 date: 2026-09-11
 service: blender
+summary: "Blender 5.2 Action에 fcurves가 있다고 가정하지 않아요"
+summary_en: "Blender 5.2: do not assume Action.fcurves"
 service_version: Blender 5.2.1 LTS
 status: active
 distributable: true

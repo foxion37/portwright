@@ -1,6 +1,8 @@
 ---
 date: 2026-09-11
 service: magnific
+summary: "styleHint는 200자, multi_prompt 합계는 1만 자 이하로 줄여요"
+summary_en: "Keep styleHint under 200, multi_prompt under 10000"
 service_version: "Native Magnific MCP, Seedance 2.5 catalog observed 2026-09-11"
 status: active
 distributable: true

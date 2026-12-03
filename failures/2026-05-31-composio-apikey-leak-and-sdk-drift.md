@@ -1,6 +1,8 @@
 ---
 date: 2026-05-31
 service: composio
+summary: "claude mcp add 출력은 숨기고 노출된 키는 바로 교체해요"
+summary_en: "Hide claude mcp add output; rotate exposed keys"
 service_version: "composio 1.0.0-rc2 SDK / claude 2.1.157 / docs 2026-05"
 status: active
 distributable: true

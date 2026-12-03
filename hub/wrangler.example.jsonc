@@ -4,6 +4,9 @@
   "compatibility_date": "2026-09-03",
   "workers_dev": true,
   "preview_urls": false,
+  // Optional, public audience only: add "HUB_ANON_FIND": "true" below to let callers without a token run
+  // find_lesson (stable Lessons only, limited per caller and per day). It also needs the secret
+  // HUB_ANON_SALT (32+ random characters), set with `wrangler secret put HUB_ANON_SALT`, never in this file.
   "vars": {
     "HUB_AUDIENCE": "<personal-or-public-or-company>",
     "HUB_ORG": "<non-identifying-org>",

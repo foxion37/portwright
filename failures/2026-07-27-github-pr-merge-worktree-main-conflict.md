@@ -1,6 +1,8 @@
 ---
 date: 2026-07-27
 service: github
+summary: "gh pr merge는 다른 디렉터리에서 --repo를 주고 실행해요"
+summary_en: "gh pr merge: run outside worktree with --repo"
 service_version: "GitHub CLI gh pr merge (2026-07, exact version unrecorded)"
 status: active
 distributable: true

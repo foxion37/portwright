@@ -1,6 +1,8 @@
 ---
 date: "2026-06-03"
 service: codex-cli
+summary: "codex -a never exec처럼 -a 플래그를 exec 앞에 둬요"
+summary_en: "Codex CLI: put -a before exec"
 service_version: "codex CLI (2026-06-03)"
 status: active
 distributable: true

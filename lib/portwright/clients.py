@@ -24,6 +24,8 @@ END = "<!-- portwright:end -->"
 MCP_START = "# portwright:mcp:start"
 MCP_END = "# portwright:mcp:end"
 MCP_SERVERS = ("portwright", "portwright-skills")
+OPENCODE_SCHEMA = "https://opencode.ai/config.json"
+_JSONC_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.DOTALL)
 OMP_EXTENSION_MARKER = "// @portwright-managed"
 OMP_EXTENSION_TARGET = ".omp/agent/extensions/portwright.ts"
 
@@ -144,7 +146,7 @@ class ClientHealth:
 @dataclass(frozen=True)
 class McpSpec:
     target: str
-    format: str  # "json" or "toml"
+    format: str  # "json", "toml" or "opencode"
     typed: bool = False  # JSON entries carry "type": "stdio"
 
 
@@ -186,11 +188,14 @@ CLIENTS = {
     "codex": ClientSpec("codex", "managed", ".codex/AGENTS.md", skills=True,
                         mcp=McpSpec(".codex/config.toml", "toml")),
     "cursor": ClientSpec("cursor", "manual"),
-    "gemini-cli": ClientSpec("gemini-cli", "managed", ".gemini/GEMINI.md"),
+    "gemini-cli": ClientSpec("gemini-cli", "managed", ".gemini/GEMINI.md",
+                             mcp=McpSpec(".gemini/settings.json", "json")),
+    "grok": ClientSpec("grok", "managed", ".grok/AGENTS.md", mcp=McpSpec(".grok/config.toml", "toml")),
     "hermes": ClientSpec("hermes", "managed", ".hermes/SOUL.md"),
     "oh-my-pi": ClientSpec("oh-my-pi", "managed", ".omp/agent/AGENTS.md",
                            mcp=McpSpec(".omp/agent/mcp.json", "json"), omp_extension=True),
-    "opencode": ClientSpec("opencode", "managed", ".config/opencode/AGENTS.md"),
+    "opencode": ClientSpec("opencode", "managed", ".config/opencode/AGENTS.md",
+                           mcp=McpSpec(".config/opencode/opencode.json", "opencode")),
     "vscode": ClientSpec(
         "vscode",
         "managed",
@@ -232,7 +237,7 @@ class ClientManager:
             self._install_skill_links(client_id)
         if spec.omp_extension:
             self._install_omp_extension()
-        return self.inspect(client_id)
+        return self._manual_mcp_hint(spec, self.inspect(client_id), remove=False)
 
     def remove(self, client_id: str) -> ClientHealth:
         spec = self._spec(client_id)
@@ -252,7 +257,7 @@ class ClientManager:
             self._remove_skill_links(client_id)
         if spec.omp_extension:
             self._remove_omp_extension()
-        return self.inspect(client_id)
+        return self._manual_mcp_hint(spec, self.inspect(client_id), remove=True)
 
     def inspect(self, client_id: str) -> ClientHealth:
         spec = self._spec(client_id)
@@ -549,6 +554,9 @@ class ClientManager:
         }
         entries: dict[str, dict[str, object]] = {}
         for name in MCP_SERVERS:
+            if mcp.format == "opencode":
+                entries[name] = {"type": "local", "command": [command, *launches[name]], "enabled": True}
+                continue
             entry: dict[str, object] = {"type": "stdio"} if mcp.typed else {}
             entry["command"] = command
             entry["args"] = launches[name]
@@ -560,6 +568,14 @@ class ClientManager:
         try:
             path = self._safe_path(mcp.target)
             entries = self._mcp_entries(mcp)
+            if mcp.format == "opencode":
+                servers = self._opencode_state_servers(mcp)
+                current = {name: self._opencode_entry_current(servers.get(name), entry) for name, entry in entries.items()}
+                if all(current.values()):
+                    return "ok"
+                if any(name in servers and not ok for name, ok in current.items()):
+                    return "stale"
+                return "missing"
             if mcp.format == "json":
                 servers = self._json_servers(path, self._read_json_object(path))
                 current = {name: self._json_entry_current(servers.get(name), entry) for name, entry in entries.items()}
@@ -583,6 +599,8 @@ class ClientManager:
         entries = self._mcp_entries(mcp)
         if mcp.format == "json":
             updated = self._plan_mcp_json(path, entries, remove=remove)
+        elif mcp.format == "opencode":
+            updated = self._plan_mcp_opencode(path, entries, remove=remove)
         else:
             text = self._read_raw(path) if path.is_file() else ""
             updated = self._plan_mcp_toml(path, text, entries, remove=remove)
@@ -622,6 +640,112 @@ class ClientManager:
         text = re.sub("[\ud800-\udfff]", lambda m: "\\u%04x" % ord(m.group()), text)
         text.encode("utf-8")
         return text.replace("\n", eol) if eol != "\n" else text
+
+    @staticmethod
+    def _opencode_jsonc(path: Path) -> Path:
+        sibling = path.with_suffix(".jsonc")
+        if sibling.is_symlink():
+            raise RuntimeError(f"refusing symlink Client target: {sibling}")
+        return sibling
+
+    @staticmethod
+    def _opencode_entry_current(existing: object, desired: dict[str, object]) -> bool:
+        return (isinstance(existing, dict)
+                and existing.get("type") == "local"
+                and existing.get("command") == desired["command"]
+                and existing.get("enabled", True) is True)
+
+    def _opencode_document(self, path: Path) -> dict[str, object] | None:
+        """Strictly parsed opencode.json (`{}` when absent or blank); None when it cannot be edited safely."""
+        if not path.is_file():
+            return {}
+        raw = self._read_raw(path)
+        if not raw.strip():
+            return {}
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(data, dict) or not isinstance(data.get("mcp", {}), dict):
+            return None
+        return data
+
+    def _opencode_lenient_servers(self, path: Path) -> dict[str, object]:
+        """The `mcp` object of a file read for judging only: comments are blanked, nothing is ever written back."""
+        try:
+            text = _JSONC_TOKEN.sub(lambda m: m.group() if m.group().startswith('"') else "", self._read_raw(path))
+            data = json.loads(text)
+        except (OSError, ValueError):
+            return {}
+        servers = data.get("mcp") if isinstance(data, dict) else None
+        return servers if isinstance(servers, dict) else {}
+
+    def _opencode_state_servers(self, mcp: McpSpec) -> dict[str, object]:
+        path = self._safe_path(mcp.target)
+        for candidate in (path, self._opencode_jsonc(path)):
+            if candidate.is_file():
+                return self._opencode_lenient_servers(candidate)
+        return {}
+
+    def _plan_mcp_opencode(self, path: Path, entries: dict[str, dict[str, object]], *, remove: bool) -> str | None:
+        """New opencode.json text, or None when nothing changes or the file is not ours to edit (see _manual_mcp_hint)."""
+        if not remove and self._opencode_jsonc(path).exists():
+            return None
+        data = self._opencode_document(path)
+        if data is None:
+            return None
+        servers = data.get("mcp", {})
+        assert isinstance(servers, dict)
+        if remove:
+            names = [name for name in MCP_SERVERS if name in servers]
+            if not names:
+                return None
+            for name in names:
+                del servers[name]
+            if not servers:
+                data.pop("mcp", None)
+            if not data:
+                return ""
+        else:
+            stale = {name: entry for name, entry in entries.items()
+                     if not self._opencode_entry_current(servers.get(name), entry)}
+            if not stale:
+                return None
+            servers.update(stale)
+            if not data:
+                data["$schema"] = OPENCODE_SCHEMA
+            data["mcp"] = servers
+        eol = self._eol(self._read_raw(path)) if path.exists() else "\n"
+        text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+        text = re.sub("[\ud800-\udfff]", lambda m: "\\u%04x" % ord(m.group()), text)
+        text.encode("utf-8")
+        return text.replace("\n", eol) if eol != "\n" else text
+
+    def _manual_mcp_hint(self, spec: ClientSpec, health: ClientHealth, *, remove: bool) -> ClientHealth:
+        """OpenCode config the adapter must not rewrite (comments, .jsonc, odd shapes): say what to run instead."""
+        if not spec.mcp or spec.mcp.format != "opencode":
+            return health
+        path = self._safe_path(spec.mcp.target)
+        exe = str(PACKAGE_ROOT / "bin" / "portwright")
+        home = str(self.root)
+        if remove:
+            present = [candidate for candidate in (path, self._opencode_jsonc(path))
+                       if candidate.is_file()
+                       and any(name in self._opencode_lenient_servers(candidate) for name in MCP_SERVERS)]
+            if not present:
+                return health
+            commands = [f"opencode mcp remove {name}" for name in MCP_SERVERS]
+        else:
+            if self._mcp_state(spec.mcp) == "ok":
+                return health
+            if not self._opencode_jsonc(path).exists() and self._opencode_document(path) is not None:
+                return health
+            commands = [
+                f"opencode mcp add portwright --global -- {shlex.quote(exe)} mcp --home {shlex.quote(home)}",
+                f"opencode mcp add portwright-skills --global -- {shlex.quote(exe)} skills serve --home {shlex.quote(home)}",
+            ]
+        return ClientHealth(health.client_id, "action-required",
+                            f"{health.detail}; {path.name} left unchanged, run: {'; '.join(commands)}")
 
     @staticmethod
     def _json_servers(path: Path, data: dict[str, object]) -> dict[str, object]:

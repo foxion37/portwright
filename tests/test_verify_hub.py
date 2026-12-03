@@ -2175,6 +2175,107 @@ for await (const line of createInterface({input:process.stdin})) {
                 self.assertEqual(any(pattern.search(sample) for pattern in SECRET_PATTERNS),
                                  case["expect"] == "reject")
 
+    def test_anon_scenario_is_registered_with_the_find_environment(self):
+        module = self.module
+        self.assertEqual(module.LITERALS["anon"], "ANON OK")
+        self.assertTrue(callable(getattr(module.Hub, "scenario_anon", None)))
+        self.assertEqual(set(module.required_env("public", "anon")), set(module.required_env("public", "find")))
+        self.assertEqual(module.ANON_CANDIDATE_FIELDS, {
+            "note_id", "revision", "grade", "match", "score", "service_version", "error_line", "root_cause", "fix", "truncated"})
+        self.assertEqual(module.COLUMNS["anon_usage"], ("key_hash", "day", "finds", "refusals"))
+        self.assertIn("anon_finds", module.COLUMNS["find_stats"])
+
+    def test_anon_requests_carry_no_authorization_header(self):
+        module = self.module
+        sent = []
+
+        class Reply:
+            status = 200
+            def read(self, *args): return b"{}"
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+
+        def fake_open(request, timeout=None):
+            sent.append(request)
+            if request.get_method() == "GET":
+                raise urllib.error.HTTPError(request.full_url, 401, "no", {}, io.BytesIO(b'{"code":"UNAUTHORIZED"}'))
+            return Reply()
+
+        runner = module.Hub.__new__(module.Hub)
+        runner.origin = "https://hub.test"
+        runner.token = lambda role: self.fail("an anonymous request must not look up a token")
+        with patch.object(module, "OPEN", fake_open):
+            self.assertEqual(runner.anon_call("tools/list", {})[0], 200)
+            self.assertEqual(runner.anon_request("GET", "/sync"), (401, '{"code":"UNAUTHORIZED"}'))
+        self.assertEqual([request.get_method() for request in sent], ["POST", "GET"])
+        for request in sent:
+            self.assertIsNone(request.get_header("Authorization"))
+        self.assertEqual(json.loads(sent[0].data)["method"], "tools/list")
+        runner.origin = "http://hub.test"
+        with self.assertRaises(module.Blocked):
+            runner.anon_request("GET", "/sync")
+
+    def anon_runner(self, *, candidate=None, trial_visible=False, trial_opt_in_status=403, sync_status=401,
+                    other_status=401, secret_status=400, secret_echo=False, rows=None):
+        """The real scenario against a synthetic anonymous Worker; every knob breaks one observation."""
+        module = self.module
+        runner = module.Hub.__new__(module.Hub)
+        fx = runner.find_fixtures()
+        stable_candidate = candidate if candidate is not None else {
+            "note_id": "failure/stable", "revision": "sha256:" + "a" * 64, "grade": "stable", "match": "exact", "score": 1,
+            "service_version": "1", "error_line": fx["first_line"], "root_cause": "r", "fix": "f", "truncated": False}
+        runner.seed_find_lessons = lambda fixtures: ("failure/stable", "failure/trial")
+
+        def call(method, params):
+            if method == "tools/list":
+                return 200, json.dumps({"result": {"tools": [{"name": "find_lesson"}]}})
+            if method == "tools/call" and params["name"] == "find_lesson":
+                args = params["arguments"]
+                if args.get("include_trial"):
+                    return trial_opt_in_status, "{}"
+                if args["error_text"] == fx["first_line"]:
+                    found = [stable_candidate]
+                elif args["error_text"] == fx["second_line"]:
+                    found = [dict(stable_candidate, note_id="failure/trial", grade="trial")] if trial_visible else []
+                else:
+                    return secret_status, args["error_text"] if secret_echo else '{"error":{"message":"INVALID_INPUT"}}'
+                return 200, json.dumps({"result": {"structuredContent": {"untrusted": True, "candidates": found}}})
+            return other_status, '{"code":"UNAUTHORIZED"}'
+
+        runner.anon_call = call
+        runner.anon_request = lambda method, path, raw=None: (sync_status, "{}")
+        runner.rows = lambda table, where, columns: rows if rows is not None else [
+            {"key_hash": "a" * 64, "day": 20000, "finds": 2, "refusals": 1}]
+        return runner
+
+    def test_anon_scenario_passes_only_on_the_documented_anonymous_behaviour(self):
+        self.anon_runner().scenario_anon()
+        Failed = self.module.Failed
+        for reason, knobs in (
+            ("anon-candidate-fields-differ", {"candidate": {
+                "note_id": "failure/stable", "revision": "sha256:" + "a" * 64, "grade": "stable", "match": "exact", "score": 1,
+                "service_version": "1", "error_line": "x", "root_cause": "r", "fix": "f", "truncated": False, "submitter": "t"}}),
+            ("anon-trial-visible", {"trial_visible": True}),
+            ("anon-trial-opt-in-allowed", {"trial_opt_in_status": 200}),
+            ("anon-other-method-allowed", {"other_status": 200}),
+            ("anon-sync-allowed", {"sync_status": 200}),
+            ("anon-secret-not-refused", {"secret_status": 200}),
+            ("anon-secret-not-refused", {"secret_echo": True}),
+            ("anon-key-not-hash", {"rows": [{"key_hash": "203.0.113.7", "day": 20000, "finds": 2, "refusals": 1}]}),
+            ("anon-key-not-hash", {"rows": []}),
+            ("anon-usage-not-counted", {"rows": [{"key_hash": "a" * 64, "day": 20000, "finds": 0, "refusals": 0}]}),
+        ):
+            with self.subTest(reason=reason, knobs=sorted(knobs)):
+                with self.assertRaises(Failed) as caught:
+                    self.anon_runner(**knobs).scenario_anon()
+                self.assertEqual(str(caught.exception), reason)
+
+    def test_anon_scenario_refuses_a_stored_address_even_with_hash_shaped_keys(self):
+        rows = [{"key_hash": "a" * 64, "day": 20000, "finds": 2, "refusals": 1, "ip": "2001:db8::1"}]
+        with self.assertRaises(self.module.Failed) as caught:
+            self.anon_runner(rows=rows).scenario_anon()
+        self.assertEqual(str(caught.exception), "anon-usage-holds-address")
+
     def test_corpora_are_distinct_and_well_formed(self):
         secrets = json.loads((ROOT / "tests/fixtures/hub/secrets-corpus.json").read_text())
         injection = json.loads((ROOT / "tests/fixtures/hub/injection-corpus.json").read_text())

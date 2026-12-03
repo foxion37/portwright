@@ -10,6 +10,7 @@ from .contracts import ContractCatalog, PACKAGE_ROOT, SERVICE_ID_RE
 from .doc_cache import load_document
 from .jev import JevBatch, JevClient
 from .profiles import ProfileRouter, assess_freshness, decide_tier, load_tier_rules
+from .report import default_lang, lesson_summary
 from .sessions import SessionContext, current_session, record_preflight
 
 
@@ -31,6 +32,7 @@ class PreflightDecision:
     tier: str = "confirm"
     rationale: dict[str, str] = field(default_factory=dict)
     hub_synced_at: str | None = None
+    lesson_summaries: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -104,6 +106,7 @@ class Preflight:
 
         active: list[str] = []
         stale: list[str] = []
+        summaries: dict[str, dict[str, str]] = {}
         for result in self.catalog.notes("failure"):
             if result.data.get("service") != service_id:
                 continue
@@ -118,6 +121,9 @@ class Preflight:
                 stale.append(relative)
             else:
                 active.append(relative)
+                body = "\n".join(result.body)
+                stem = Path(relative).stem
+                summaries[relative] = {lang: lesson_summary(result.data, body, lang, stem=stem) for lang in ("ko", "en")}
 
 
         freshness = assess_freshness(
@@ -175,6 +181,7 @@ class Preflight:
             tier=tier.tier,
             rationale={"profile": resolution.rationale, "freshness": freshness.rationale, "tier": tier.rationale},
             hub_synced_at=hub_snapshot["synced_at"] if hub_snapshot else None,
+            lesson_summaries=summaries,
         )
 
 
@@ -219,6 +226,8 @@ def run_preflight(
         "tier": decision.tier,
         "intent": decision.intent,
         "procedure": decision.procedure,
+        "state": decision.state,
+        "lessons": list(decision.active_lessons),
     })
     return decision
 
@@ -246,6 +255,9 @@ def render_decision(decision: PreflightDecision) -> str:
     lines.append(f"Active Lessons: {len(decision.active_lessons)}")
     for lesson in decision.active_lessons:
         lines.append(f"  - {lesson}")
+        summary = decision.lesson_summaries.get(lesson)
+        if summary:
+            lines.append(f"  → {summary['ko' if default_lang() == 'ko' else 'en']}")
     if decision.stale_lessons:
         lines.append(f"Stale Lessons: {len(decision.stale_lessons)}")
         for lesson in decision.stale_lessons:

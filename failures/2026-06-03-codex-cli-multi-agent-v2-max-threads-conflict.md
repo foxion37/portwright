@@ -1,6 +1,8 @@
 ---
 date: 2026-06-03
 service: codex-cli
+summary: "multi_agent_v2를 켰다면 config.toml의 agents.max_threads를 지워요"
+summary_en: "Codex: remove max_threads when multi_agent_v2 on"
 service_version: codex-cli 0.131.0
 status: active
 distributable: true

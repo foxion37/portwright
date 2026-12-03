@@ -20,6 +20,7 @@ from .contracts import PACKAGE_ROOT, strip_provenance
 from .memory import SECRET_PATTERNS
 
 HUBS = ("public", "company")
+PUBLIC_HUB_URL = "https://portwright-hub.gisul-worker.workers.dev"
 ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 COMMIT = re.compile(r"^[a-f0-9]{40}$")
 MAX_RESPONSE = 32 * 1024 * 1024 + 8 * 1024 * 1024
@@ -193,8 +194,9 @@ def config(root: Path, hub: str | None = None) -> tuple[str | None, dict | None]
     item = data["hubs"].get(selected)
     if not isinstance(item, dict) or type(item.get("include_trial", False)) is not bool:
         raise ValueError("invalid Hub config")
+    # token_env is optional: an item without it is anonymous (lesson lookup only).
     url, name = item.get("url"), item.get("token_env")
-    if not isinstance(url, str) or not isinstance(name, str) or not ENV_NAME.fullmatch(name):
+    if not isinstance(url, str) or ("token_env" in item and (not isinstance(name, str) or not ENV_NAME.fullmatch(name))):
         raise ValueError("invalid Hub config")
     try:
         parsed = urlsplit(url)
@@ -382,6 +384,8 @@ def sync(root: Path, hub: str | None = None, *, include_trial: bool = False, off
         if item is None:
             raise ValueError("no offline Hub snapshot")
         return {"status": "offline", "hub": selected, "commit": item["commit"], "synced_at": item["synced_at"], "recall_freshness": "last-sync"}
+    if "token_env" not in settings:
+        raise ValueError("hub sync needs an invite token; anonymous access covers lesson lookup only")
     trial = include_trial or settings.get("include_trial", False)
     token = os.environ.get(settings["token_env"])
     if not token:
@@ -506,14 +510,18 @@ def find_remote(root: Path, args: dict, hub: str | None = None) -> dict:
     selected, settings = config(root, hub)
     if selected is None:
         return {"status": "not_configured", "hub": None, "result": None}
-    token = os.environ.get(settings["token_env"])
-    if not token:
-        return {"status": "token_missing", "hub": selected, "result": None}
+    headers = {"Content-Type": "application/json", "User-Agent": "portwright-hub/2.2"}
+    if "token_env" in settings:
+        token = os.environ.get(settings["token_env"])
+        if not token:
+            return {"status": "token_missing", "hub": selected, "result": None}
+        headers["Authorization"] = "Bearer " + token
+    else:
+        # Anonymous lookup: stable Lessons only, so the trial opt-in is never sent.
+        args = {key: value for key, value in args.items() if key != "include_trial"}
     request = Request(settings["url"] + "/mcp", data=json.dumps(
         {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "find_lesson", "arguments": args}},
-        ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + token, "User-Agent": "portwright-hub/2.2"},
-        method="POST")
+        ensure_ascii=False).encode("utf-8"), headers=headers, method="POST")
     try:
         with urlopen(request, timeout=20) as stream:
             if stream.geturl() != request.full_url:

@@ -1,6 +1,8 @@
 ---
 date: 2026-07-08
 service: figma
+summary: "allowedTools에는 mcp__claude_ai_Figma__ 도구 이름을 써요"
+summary_en: "allowedTools: use mcp__claude_ai_Figma__ names"
 service_version: "hosted mcp.figma.com/mcp via Claude Code plugin (claude_ai_Figma namespace), 2026-07-08"
 status: active
 distributable: true

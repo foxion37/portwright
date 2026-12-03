@@ -1,6 +1,8 @@
 ---
 date: "2026-06-01"
 service: google-sheets
+summary: "쓰기 뒤 읽기가 429면 쓰기 응답을 믿고 공개 CSV 내보내기로 확인해요"
+summary_en: "Sheets read 429 after write: verify via CSV"
 service_version: "Sheets API v4 / Drive connector (2026-06)"
 status: active
 distributable: true

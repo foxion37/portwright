@@ -1,6 +1,8 @@
 ---
 date: 2026-09-22
 service: cloudflare
+summary: "cron 주기는 wrangler deploy --triggers로 명시하고 실제 실행을 확인해요"
+summary_en: "Set cron with deploy --triggers; verify it runs"
 service_version: wrangler 4.128.0
 status: active
 profile_id:

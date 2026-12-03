@@ -79,7 +79,7 @@ class McpServerTests(unittest.TestCase):
             self.assertEqual(replies[0]["result"]["serverInfo"]["name"], "portwright")
             self.assertEqual(replies[0]["result"]["capabilities"], {"tools": {}})
             names = [tool["name"] for tool in replies[1]["result"]["tools"]]
-            self.assertEqual(sorted(names), ["get_note", "preflight", "status"])
+            self.assertEqual(sorted(names), ["get_note", "preflight", "report", "status"])
             for tool in replies[1]["result"]["tools"]:
                 self.assertEqual(tool["inputSchema"]["type"], "object")
 

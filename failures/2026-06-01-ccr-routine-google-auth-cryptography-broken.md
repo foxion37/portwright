@@ -1,6 +1,8 @@
 ---
 date: "2026-06-01"
 service: ccr-routine
+summary: "원격 Routine에서는 google-auth 대신 openssl로 JWT를 서명해요"
+summary_en: "Remote Routine: sign JWT with openssl"
 service_version: "claude.ai Routine container (linux, Python 3.11.15)"
 status: active
 distributable: true

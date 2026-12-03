@@ -1,6 +1,8 @@
 ---
 date: "2026-09-11"
 service: magnific
+summary: "Seedance 영상 참조는 simulate_cost보다 비쌀 수 있다고 미리 알려요"
+summary_en: "Seedance: receipt cost may exceed simulate_cost"
 service_version: "bytedance-seedance-pro-2.5 observed 2026-09-11"
 status: active
 distributable: true

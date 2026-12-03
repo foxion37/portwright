@@ -1,6 +1,8 @@
 ---
 date: 2026-08-15
 service: figma
+summary: "generate_deck 대신 create_new_file과 use_figma로 슬라이드를 만들어요"
+summary_en: "Figma slides: use create_new_file and use_figma"
 service_version: "official hosted Figma MCP, 2026-08-15"
 status: active
 distributable: true

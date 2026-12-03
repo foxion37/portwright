@@ -1,6 +1,8 @@
 ---
 date: "2026-07-23"
 service: 1password
+summary: "폐기된 OP_SERVICE_ACCOUNT_TOKEN은 명령 환경에서 빼고 데스크톱 인증을 써요"
+summary_en: "op CLI: unset old service token per command"
 service_version: "1Password CLI 2.35.0 / macOS desktop app integration"
 status: active
 distributable: true

@@ -19,6 +19,10 @@ distributable: true
 ## 한 줄 요약
 DeepSeek API는 OpenAI·Anthropic 호환 경로를 제공한다. 현재 모델(`deepseek-flash`, `deepseek-v4-pro`)과 기준 주소를 공식 문서에서 확인한 뒤 호출한다.
 
+## 사용 결정 (큐, 2026-12-04)
+- DeepSeek 직접 API는 쓰지 않는다. 새 연결·키 발급을 시도하지 않는다(상태는 스키마상 `active|stale`만 있어 `active`로 두되 직접 호출 용도는 비활성).
+- Magpie 폴백 체인의 DeepSeek 항목(`deepseek-fallback-chain`, `deploy/deepseek`)은 그대로 둔다. DeepSeek이 필요하면 Magpie 경로를 쓴다.
+
 ## 정답 절차
 1. 기존 `DEEPSEEK_API_KEY`나 1Password 항목이 있는지 먼저 확인한다. 있으면 새 키를 만들지 않는다.
 2. 키가 없을 때만 사용자가 DeepSeek Platform에서 계정과 결제를 확인하고 키를 만든다. 키는 보안 저장소에만 넣는다.

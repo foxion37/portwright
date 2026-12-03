@@ -31,6 +31,16 @@
       "maxLength": 300,
       "description": "Optional. One line, at most 300 UTF-8 bytes (JSON Schema counts characters; the Hub enforces bytes): the error as it appeared, which shared-Lesson lookup searches with. Absent, the Hub extracts the first non-empty line of the error section, else the first line inside its first fence."
     },
+    "summary": {
+      "type": "string",
+      "maxLength": 60,
+      "description": "One Korean sentence in ~해요 style, at most 60 characters, no line break: what to do next time (not the cause). Required for tracked Lessons (`portwright check`); optional for private ones. Shown to the user under Active Lessons in preflight and in `portwright report`."
+    },
+    "summary_en": {
+      "type": "string",
+      "maxLength": 50,
+      "description": "English counterpart of `summary`, at most 50 characters, imperative or `Subject: action` fragment, no articles or filler. Same rules as `summary`."
+    },
     "status": {
       "type": "string",
       "enum": [

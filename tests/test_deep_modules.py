@@ -46,6 +46,8 @@ def valid_lesson(service_id: str = "vercel", slug: str = "known-fix") -> tuple[s
         f"service: {service_id}",
         'service_version: "v1"',
         "status: active",
+        'summary: "알려진 설정 오류는 올바른 설정으로 고쳐요"',
+        'summary_en: "Known config error: use the right setting"',
         "---",
         "## 진짜 원인",
         "확인된 설정 오류",

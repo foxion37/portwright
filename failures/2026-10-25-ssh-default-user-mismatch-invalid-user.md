@@ -1,6 +1,8 @@
 ---
 date: 2026-10-25
 service: ssh
+summary: "접속 전에 ssh -G로 실제 사용자명을 확인하고 user@host로 접속해요"
+summary_en: "ssh: check user with ssh -G, use user@host"
 service_version: "OpenSSH 10.3p1 (macOS), observed 2026-10-25"
 status: active
 distributable: true

@@ -1,6 +1,8 @@
 ---
 date: "2026-08-13"
 service: magnific
+summary: "Kling v2.1 Standard 이미지 투 비디오에는 aspect_ratio를 보내지 않아요"
+summary_en: "Kling v2.1 Standard: omit aspect_ratio"
 service_version: "Magnific Kling v2.1 Standard REST API 2026-08-13"
 status: active
 distributable: true

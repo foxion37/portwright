@@ -53,7 +53,19 @@ the identity.
 
 ## Install
 
-The public repository is cloneable without authentication.
+One line (macOS or Linux):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/foxion37/portwright/main/install.sh | sh
+```
+
+It clones to `${PORTWRIGHT_DIR:-$HOME/.local/share/portwright}`, links `~/.local/bin/portwright` (an existing link that points elsewhere is left alone), and runs `portwright setup --yes`. `setup` detects installed agents by their config directory (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.grok`, `~/.config/opencode`, `~/.omp/agent`, `~/.hermes`), records them for this host in `portwright.json`, wires each one, and enables public-Hub lesson lookup unless you pass `--no-hub`. It never runs a preflight, so it writes no usage records. Run it again after installing another agent; it only adds newly detected ones. Re-running the one-liner updates a tracking-`main` install (`PORTWRIGHT_REF=<tag>` pins a release).
+
+DeepSeek: use OpenCode or Claude Code (see [adapters/deepseek.md](adapters/deepseek.md)).
+
+### Install manually
+
+The public repository is cloneable without authentication. After cloning, `"$PW/bin/portwright" setup` does the Client wiring for you; the per-Client commands below remain available.
 
 ```sh
 PW="$HOME/tools/portwright"           # any directory; spaces are fine if quoted everywhere
@@ -140,13 +152,12 @@ correct.
 
 ## Adapter guidance vs. AI Client / MCP registration
 
-`client install` **only installs instruction text** (and, for Claude Code and
-Codex, two skill symlinks plus the Claude `SessionStart` hook) so that the
-agent is told to run `preflight` before using a tool. It does **not** register
-Portwright as an MCP server in any Client and does not launch any AI Client.
-
-Two optional stdio MCP servers exist and you register them yourself, using the
-Client's own MCP settings, as a command with arguments:
+`client install` writes instruction text (and, for Claude Code and Codex, two
+skill symlinks plus the Claude `SessionStart` hook) so that the agent is told to
+run `preflight` before using a tool. For Claude Code, Codex, Oh My Pi, Gemini
+CLI, OpenCode and Grok Build it also registers the two MCP servers below in the
+Client's own config; it never launches any AI Client. For every other Client you
+register them yourself, using the Client's own MCP settings, as a command with arguments:
 
 ```text
 command: <absolute path of $PW>/bin/portwright
@@ -173,8 +184,10 @@ home first if you like (every `client` command accepts `--user-home`):
 | Claude Code | `"$PW/bin/portwright" client install claude-code` | `.claude/settings.json` (SessionStart hook), `.claude/skills/portwright-*` symlinks |
 | Codex | `"$PW/bin/portwright" client install codex` | `.codex/AGENTS.md` block, `.codex/skills/portwright-*` symlinks |
 | Hermes | `"$PW/bin/portwright" client install hermes` | `.hermes/SOUL.md` block |
-| Gemini CLI | `"$PW/bin/portwright" client install gemini-cli` | `.gemini/GEMINI.md` block |
-| OpenCode | `"$PW/bin/portwright" client install opencode` | `.config/opencode/AGENTS.md` block |
+| Gemini CLI | `"$PW/bin/portwright" client install gemini-cli` | `.gemini/GEMINI.md` block, `.gemini/settings.json` (MCP servers) |
+| OpenCode | `"$PW/bin/portwright" client install opencode` | `.config/opencode/AGENTS.md` block, `.config/opencode/opencode.json` (MCP servers) |
+| Grok Build | `"$PW/bin/portwright" client install grok` | `.grok/AGENTS.md` block, `.grok/config.toml` (MCP servers) |
+| DeepSeek | no Client of its own: use OpenCode or Claude Code | see [adapters/deepseek.md](adapters/deepseek.md) |
 | Oh My Pi | `"$PW/bin/portwright" client install oh-my-pi` | `.omp/agent/AGENTS.md` block |
 | VS Code Copilot | `"$PW/bin/portwright" client install vscode` | `.copilot/instructions/portwright.instructions.md` |
 | Cursor | `"$PW/bin/portwright" client install cursor` | nothing — prints a block for you to paste (manual) |

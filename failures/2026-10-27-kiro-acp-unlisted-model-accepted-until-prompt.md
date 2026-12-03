@@ -1,6 +1,8 @@
 ---
 date: 2026-10-27
 service: kiro
+summary: "프롬프트 전에 availableModels에 모델 ID가 있는지 확인해요"
+summary_en: "Kiro ACP: check model ID in availableModels first"
 service_version: "kiro-cli 2.34.1 / 2.34.2 (ACP v2 서버)"
 status: active
 distributable: true

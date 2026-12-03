@@ -191,6 +191,43 @@ def _flow_mapping(raw_value: str) -> dict[str, Any] | None:
 PROVENANCE_KEYS = ("session", "host", "client", "model", "evidence")
 
 
+SUMMARY_LIMITS = (("summary", 60), ("summary_en", 50))
+SUMMARY_HINT = 'e.g. summary: "GitHub 계정이 여러 개일 때는 gh login으로 저장소랑 계정을 맞춰요"'
+
+
+def summary_issues(note: NoteResult, source: str | None = None) -> list[Issue]:
+    """Check a Lesson's one-line `summary` (Korean, <= 60 chars) and `summary_en` (<= 50 chars).
+
+    Both are required for tracked Lessons; private Lessons are only format-checked when present;
+    drafts and Hub notes are not checked. Summaries of distributable Lessons must pass local screening.
+    `source` overrides the note's own location, so a draft can be checked against its destination.
+    The offending text is never echoed."""
+    source = source or note.source
+    if source not in {"tracked", "private"}:
+        return []
+    issues: list[Issue] = []
+    for key, limit in SUMMARY_LIMITS:
+        value = note.data.get(key)
+        if value is None or value == []:
+            if source == "tracked":
+                issues.append(Issue(key, "missing required field", SUMMARY_HINT))
+            continue
+        if not isinstance(value, str) or value.strip() in {"", "|", ">", "|-", ">-", "|+", ">+"}:
+            issues.append(Issue(key, "must be a one-line string", SUMMARY_HINT))
+            continue
+        if len(value) > limit:
+            issues.append(Issue(key, f"is {len(value)} characters; at most {limit}", "state the action to take, not the cause"))
+        if note.data.get("distributable") is True:
+            from .hub_contracts import screening_issues
+            from .hub_sync import IDENTIFIER_PATTERNS
+            from .memory import SECRET_PATTERNS
+
+            found = screening_issues(value, secrets=SECRET_PATTERNS, identifiers=IDENTIFIER_PATTERNS)
+            if found:
+                issues.append(Issue(key, f"fails screening ({', '.join(found)}); a distributable summary must not name accounts, hosts or secrets"))
+    return issues
+
+
 def provenance_issues(value: Any) -> list[Issue]:
     """Check the optional `provenance` block: {session, host, client, model, evidence[]}."""
     if value is None or value == []:
@@ -607,6 +644,8 @@ class ContractCatalog:
                 note.issues.append(Issue("distributable", "private notes must not be distributable"))
             elif note.source == "tracked" and note.data.get("distributable") is not True:
                 note.issues.append(Issue("distributable", "tracked notes must declare true"))
+            if note.kind == "failure":
+                note.issues.extend(summary_issues(note))
         results.extend(self.directory_issues(include_drafts=include_drafts))
         for kind in NOTE_KINDS.values():
             try:

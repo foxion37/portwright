@@ -1,6 +1,8 @@
 ---
 date: "2026-07-14"
 service: xcode
+summary: "Release 권한은 CODE_SIGN_INJECT_BASE_ENTITLEMENTS를 NO로 하고 확인해요"
+summary_en: "Release: set CODE_SIGN_INJECT_BASE_ENTITLEMENTS NO"
 service_version: "Xcode 26.6 (17F113)"
 status: active
 distributable: true
