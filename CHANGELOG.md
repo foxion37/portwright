@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.6.1] - 2026-12-04
+
+### Fixed
+- `client doctor` now reports an installed instruction block whose text differs from the current snippet as `managed-blocks=stale`, so `portwright sync` rewrites it. Before, existing installs kept the old block and missed v4.6.0's two new lines (look up lessons when a tool fails; tell the user the one-line summary).
+
 ## [4.6.0] - 2026-12-04
 
 ### Added

@@ -273,9 +273,12 @@ class ClientManager:
                 details.append(f"{skill}={'ok' if present else 'missing'}")
         if spec.mode == "managed":
             target = self._target(spec)
-            count = target.read_text(encoding="utf-8").count(START) if target.is_file() else 0
-            checks.append(count == 1)
-            details.append(f"managed-blocks={count}")
+            text = target.read_text(encoding="utf-8").replace("\r\n", "\n") if target.is_file() else ""
+            count = text.count(START)
+            # One block whose text is not the current snippet is stale, so `sync` rewrites it.
+            current = count == 1 and self._managed_block_text(text) == self._canonical_block()
+            checks.append(current)
+            details.append("managed-blocks=stale" if count == 1 and not current else f"managed-blocks={count}")
         elif spec.mode == "hook":
             target = self._target(spec)
             present = self._claude_hook_present(target)
@@ -470,6 +473,11 @@ class ClientManager:
     def _without_managed_block(text: str) -> str:
         pattern = re.compile(r"(?ms)^<!-- portwright:start.*?^<!-- portwright:end -->\s*")
         return pattern.sub("", text)
+
+    @staticmethod
+    def _managed_block_text(text: str) -> str | None:
+        match = re.search(r"(?ms)^<!-- portwright:start.*?^<!-- portwright:end -->", text)
+        return match.group(0).strip() if match else None
 
     def _hook_command(self) -> str:
         command = f"bash {shlex.quote(str(PACKAGE_ROOT / 'install' / 'portwright-reminder.sh'))}"

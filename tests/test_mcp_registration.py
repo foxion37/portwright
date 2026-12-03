@@ -382,6 +382,25 @@ class DoctorTest(McpBase):
         self.write_json(self.omp, {"mcpServers": {}})
         self.assertIn("mcp=missing", self.client("doctor", "oh-my-pi")[1])
 
+    def test_outdated_block_is_stale_and_reinstall_rewrites_it(self) -> None:
+        self.client("install", "oh-my-pi")
+        target = self.user / ".omp" / "agent" / "AGENTS.md"
+        text = target.read_text(encoding="utf-8")
+        start = text.index("<!-- portwright:start")
+        old = text[start:].replace("When a preflight shows a lesson", "When an old preflight shows a lesson")
+        target.write_text("# mine\n\n" + old, encoding="utf-8")
+        code, out = self.client("doctor", "oh-my-pi")
+        self.assertEqual(code, 1, out)
+        self.assertIn("[PARTIAL] oh-my-pi: managed-blocks=stale, mcp=ok", out)
+        self.client("install", "oh-my-pi")
+        code, out = self.client("doctor", "oh-my-pi")
+        self.assertEqual(code, 0, out)
+        self.assertIn("managed-blocks=1", out)
+        fixed = target.read_text(encoding="utf-8")
+        self.assertTrue(fixed.startswith("# mine\n"))
+        self.assertIn("When a preflight shows a lesson", fixed)
+        self.assertEqual(fixed.count("<!-- portwright:start"), 1)
+
     def test_one_missing_entry_is_missing_and_a_mismatch_beats_it(self) -> None:
         entries = self.entries(typed=False)
         self.write_json(self.omp, {"mcpServers": {"portwright": entries["portwright"]}})
