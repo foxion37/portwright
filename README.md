@@ -6,6 +6,10 @@
 
 Korean companion: [README_KR.md](README_KR.md)
 
+**In one line:** Portwright lets AI agents remember the failures they hit with external services and how they were fixed, so the same mistake doesn't happen twice.
+
+When an agent gets stuck on a service such as Vercel, GitHub or Cloudflare, it records the procedure and lesson it confirmed as a note, and reads that note first the next time. Verified lessons can also be shared with other users through a common Hub, so a failure one person hit once does not have to happen to anyone else's agent.
+
 ## In Plain Words
 
 **Portwright makes an agent read a short note about a tool before it touches that tool.**
