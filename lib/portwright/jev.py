@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+from .compat import write_text
+
 
 ENDPOINT = "https://api.typesafe.ai/v1/systemone"
 MODEL = "jev-latest"
@@ -85,9 +87,7 @@ class JevClient:
         if self.record and judgment.status == "ok":
             self.fixtures.mkdir(parents=True, exist_ok=True)
             payload = {"request": request, "response": {"answers": judgment.answers, "usage": judgment.usage}}
-            (self.fixtures / f"{fixture_id}.json").write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-            )
+            write_text((self.fixtures / f"{fixture_id}.json"), json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
         return judgment
 
     def _replay(self, fixture_id: str, request: dict[str, Any]) -> Judgment:

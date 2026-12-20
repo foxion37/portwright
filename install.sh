@@ -8,9 +8,16 @@ set -eu
 
 main() {
   command -v git >/dev/null 2>&1 || { echo "git is required" >&2; exit 1; }
-  command -v python3 >/dev/null 2>&1 || { echo "python3 3.9+ is required" >&2; exit 1; }
-  python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' \
-    || { echo "python3 3.9+ is required" >&2; exit 1; }
+  WINDOWS=0
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) WINDOWS=1 ;; esac
+  PY=python3
+  if [ "$WINDOWS" = 1 ]; then
+    # Git Bash: python3 is often missing or the Microsoft Store stub.
+    if command -v py >/dev/null 2>&1; then PY="py -3"; else PY=python; fi
+  fi
+  # shellcheck disable=SC2086 # PY may be "py -3"
+  $PY -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1 \
+    || { echo "Python 3.9+ is required" >&2; exit 1; }
 
   PW="${PORTWRIGHT_DIR:-$HOME/.local/share/portwright}"
   REPO="${PORTWRIGHT_REPO:-https://github.com/foxion37/portwright.git}"
@@ -33,7 +40,17 @@ main() {
   PW=$(CDPATH='' cd -P -- "$PW" && pwd)
 
   L="$HOME/.local/bin/portwright"
-  if [ ! -e "$L" ] && [ ! -L "$L" ]; then
+  if [ "$WINDOWS" = 1 ]; then
+    # Git Bash copies instead of linking, and a copy cannot find lib/, so write a small
+    # forwarding script (re-written on every install so it follows PORTWRIGHT_DIR).
+    mkdir -p "$HOME/.local/bin"
+    if [ ! -e "$L" ] || grep -q 'portwright-forwarder' "$L" 2>/dev/null; then
+      printf '#!/bin/sh\n# portwright-forwarder\nexec "%s/bin/portwright" "$@"\n' "$PW" > "$L"
+      chmod +x "$L"
+    else
+      echo "$L already exists; left unchanged"
+    fi
+  elif [ ! -e "$L" ] && [ ! -L "$L" ]; then
     mkdir -p "$HOME/.local/bin"
     ln -sf "$PW/bin/portwright" "$L"
   elif [ -L "$L" ] && [ "$(readlink "$L")" = "$PW/bin/portwright" ]; then

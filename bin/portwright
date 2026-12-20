@@ -10,5 +10,17 @@ while [ -L "$SOURCE" ]; do
 done
 SCRIPT_DIR=$(CDPATH='' cd -P -- "$(dirname -- "$SOURCE")" && pwd)
 ROOT="$(dirname -- "$SCRIPT_DIR")"
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*)
+    # Git Bash on Windows: python3 is often missing or the Microsoft Store stub, so use
+    # PORTWRIGHT_PYTHON, the py launcher or python, in UTF-8 mode like bin/portwright.cmd.
+    if [ -n "${PORTWRIGHT_PYTHON:-}" ]; then PY=$PORTWRIGHT_PYTHON
+    elif command -v py >/dev/null 2>&1; then PY="py -3"
+    else PY=python
+    fi
+    # shellcheck disable=SC2086 # PY may be "py -3"
+    exec $PY -I -X utf8 "$ROOT/bin/portwright.py" "$@"
+    ;;
+esac
 # Keep project modules off Python's import path without changing profile-routing cwd.
 exec python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from portwright.cli import main; raise SystemExit(main())' "$ROOT/lib" "$@"

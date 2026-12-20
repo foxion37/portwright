@@ -37,6 +37,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from .compat import write_text
 from .config import load_config, resolve_host
 from .contracts import PACKAGE_ROOT
 
@@ -138,7 +139,7 @@ def _home_of(session: SessionContext) -> Path | None:
 def _append_line(path: Path, row: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     line = json.dumps(row, ensure_ascii=False) + "\n"
-    with path.open("a", encoding="utf-8") as handle:
+    with path.open("a", encoding="utf-8", newline="") as handle:
         handle.write(line)
 
 
@@ -146,7 +147,7 @@ def _write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(2)}")
     try:
-        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        write_text(temporary, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
         os.replace(temporary, path)
     finally:
         if temporary.exists():
@@ -280,7 +281,7 @@ def start_mcp_session(home: Path, *, client: str, client_version: str | None) ->
         started=_stamp(now),
         directory=_session_dir(home, date.today().isoformat(), host, client_slug, session_id),
     )
-    if os.name == "posix":
+    if os.name in ("posix", "nt"):
         pid, client_pid = os.getpid(), os.getppid()
         pointer = _pointer_dir(home) / f"{client_pid}-{pid}.json"
         try:
@@ -313,6 +314,8 @@ def end_mcp_session(session: SessionContext) -> None:
 def _alive(pid: object) -> bool:
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
         return False  # 0 and negatives would signal process groups
+    if os.name == "nt":
+        return _win_alive(pid)  # os.kill(pid, 0) would terminate the process on Windows
     try:
         os.kill(pid, 0)
     except PermissionError:
@@ -322,9 +325,61 @@ def _alive(pid: object) -> bool:
     return True
 
 
+def _win_alive(pid: int) -> bool:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ctypes.get_last_error() == 5  # access denied: it exists
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return True
+        return code.value == 259  # STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _win_parent_pid(pid: int) -> int | None:
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", ctypes.c_wchar * 260)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if not snapshot or snapshot == wintypes.HANDLE(-1).value:
+        return None
+    try:
+        entry = Entry()
+        entry.dwSize = ctypes.sizeof(Entry)
+        found = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while found:
+            if entry.th32ProcessID == pid:
+                return int(entry.th32ParentProcessID) or None
+            found = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+        return None
+    finally:
+        kernel32.CloseHandle(snapshot)
+
+
 def _parent_pid(pid: int) -> int | None:
     if pid == os.getpid():
         return os.getppid()
+    if os.name == "nt":
+        try:
+            return _win_parent_pid(pid)
+        except (OSError, AttributeError, ValueError):
+            return None
     try:
         done = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
         return int(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else None
@@ -374,7 +429,7 @@ def _live_pointers(home: Path) -> list[tuple[int, SessionContext]]:
 
 def _joined_mcp_session(home: Path, pid: int | None, parent_of: Callable[[int], int | None] | None) -> SessionContext | None:
     """The nearest ancestor that is a Client with a live MCP server; of several servers, the newest."""
-    if os.name != "posix":
+    if os.name not in ("posix", "nt"):
         return None
     pointers = _live_pointers(home)
     if not pointers:
@@ -754,7 +809,7 @@ def _acquire_lock(home: Path) -> _Lock | None:
                 return None
             continue
         token = f"{os.getpid()} {secrets.token_hex(8)}\n"
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
             handle.write(token)
         return _Lock(path, token)
     return None

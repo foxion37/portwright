@@ -45,7 +45,7 @@ the identity.
   operator tooling for publishing and for the Hub (`scripts/`, `hub/`) is not
   part of installation and can need Node.js or a YAML module. A virtualenv is
   optional (see below).
-- macOS or Linux with a POSIX shell. Windows is not exercised.
+- macOS or Linux with a POSIX shell, or Windows 10/11 (PowerShell, cmd or Git Bash). Windows CI runs the unit tests, both installers and the installed command; `scripts/verify_hub.py`, the operator's Hub acceptance tool, stays macOS/Linux only.
 - The baseline local workflow (`check`, `preflight`, `memory`, `client`) needs no
   credentials and no network. `update` needs `git` access to `origin`. If you
   configure a Hub sync (`hub sync`, invite-only; anonymous lesson lookup needs no token) or a JEV judge, those features
@@ -58,6 +58,14 @@ One line (macOS or Linux):
 ```sh
 curl -fsSL https://raw.githubusercontent.com/foxion37/portwright/main/install.sh | sh
 ```
+
+One line (Windows PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/foxion37/portwright/main/install.ps1 | iex
+```
+
+On Windows it clones to `%USERPROFILE%\.local\share\portwright` (or `PORTWRIGHT_DIR`), writes a small `portwright.cmd` in `%USERPROFILE%\.local\bin`, adds that folder to your user PATH, and runs the same `setup --yes`. The command works in PowerShell, cmd and Git Bash (`install.sh` also works under Git Bash). It finds Python through the `py` launcher, else `python`; set `PORTWRIGHT_PYTHON` to choose one. Clients start the MCP servers with that Python on `bin/portwright.py`, so re-run setup after moving or upgrading Python. Skill folders are linked with directory junctions when Windows refuses symlinks.
 
 It clones to `${PORTWRIGHT_DIR:-$HOME/.local/share/portwright}`, links `~/.local/bin/portwright` (an existing link that points elsewhere is left alone), and runs `portwright setup --yes`. `setup` detects installed agents by their config directory (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.grok`, `~/.config/opencode`, `~/.omp/agent`, `~/.hermes`), records them for this host in `portwright.json`, wires each one, and enables public-Hub lesson lookup unless you pass `--no-hub`. It never runs a preflight, so it writes no usage records. Run it again after installing another agent; it only adds newly detected ones. Re-running the one-liner updates a tracking-`main` install (`PORTWRIGHT_REF=<tag>` pins a release).
 

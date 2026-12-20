@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
+from .compat import write_text
 from .contracts import ContractCatalog, Issue, SERVICE_ID_RE, summary_issues
 from .sessions import current_session, provenance_for, record_draft
 
@@ -169,7 +170,7 @@ unconfirmed
             descriptor = os.open(path, flags, 0o600)
         except FileExistsError:
             return MemoryResult(path=path, created=False)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
         return MemoryResult(path=path, created=True)
 
@@ -237,7 +238,7 @@ unconfirmed
         except Exception:
             os.replace(destination, draft)
             if backup_text is not None:
-                destination.write_text(backup_text, encoding="utf-8")
+                write_text(destination, backup_text)
             raise
         return MemoryResult(path=destination, promoted=True)
 
@@ -288,7 +289,7 @@ unconfirmed
             raise RuntimeError(safety_issue.render())
         descriptor, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
         try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
                 handle.write(text)
             safety_issue = self._memory_path_issue(path)
             if safety_issue:

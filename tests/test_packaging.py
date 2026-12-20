@@ -11,6 +11,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _launcher import cli_cmd, home_env, launcher_text  # noqa: E402
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -358,7 +361,7 @@ class AdapterPackagingTests(unittest.TestCase):
 class LintStrictContractTests(unittest.TestCase):
     def test_lint_wires_strict_flag_and_message(self) -> None:
         run = subprocess.run(
-            [str(ROOT / "bin" / "portwright"), "lint", "--help"],
+            [*cli_cmd(), "lint", "--help"],
             capture_output=True,
             text=True,
         )
@@ -399,13 +402,13 @@ class LintStrictContractTests(unittest.TestCase):
             (services / "dummy.md").write_text(stale_note, encoding="utf-8")
 
             default_run = subprocess.run(
-                [str(ROOT / "bin" / "portwright"), "lint", "--home", home],
+                [*cli_cmd(), "lint", "--home", home],
                 capture_output=True,
                 text=True,
             )
             strict_run = subprocess.run(
                 [
-                    str(ROOT / "bin" / "portwright"),
+                    *cli_cmd(),
                     "lint",
                     "--strict",
                     "--home",
@@ -429,7 +432,7 @@ class LintStrictContractTests(unittest.TestCase):
 
     def test_dangling_home_flag_errors_instead_of_hanging(self) -> None:
         run = subprocess.run(
-            [str(ROOT / "bin" / "portwright"), "lint", "--strict", "--home"],
+            [*cli_cmd(), "lint", "--strict", "--home"],
             capture_output=True,
             text=True,
             timeout=10,

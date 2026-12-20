@@ -445,6 +445,7 @@ class HubTests(unittest.TestCase):
         self.assertEqual(len(self.hits), received)
         self.assertEqual({name: path.read_bytes() for name, path in external.items()}, before)
 
+    @unittest.skipIf(os.name == "nt", "the race needs dir_fd pinning and symlink swaps, which Windows does not offer")
     def test_parent_replacement_during_write_cannot_escape_home(self):
         from portwright import hub_sync
         temp = tempfile.TemporaryDirectory()

@@ -18,6 +18,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+from .compat import write_text
 from .contracts import ContractCatalog
 from .jev import JevClient
 from .sessions import iter_ledger_rows
@@ -210,5 +211,5 @@ def write_report(root: Path, text: str, today: date | None = None) -> Path:
     stamp = (today or date.today()).isoformat()
     path = root.resolve() / LOCAL_ROOT / REVIEWS / f"{stamp}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"# portwright review {stamp}\n\n```\n{text.rstrip()}\n```\n", encoding="utf-8")
+    write_text(path, f"# portwright review {stamp}\n\n```\n{text.rstrip()}\n```\n")
     return path

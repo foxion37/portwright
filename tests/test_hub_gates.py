@@ -537,9 +537,10 @@ class PathTests(unittest.TestCase):
             executable = root / "services" / "example.md"
             executable.parent.mkdir(parents=True, exist_ok=True)
             executable.write_text("x\n", encoding="utf-8")
-            executable.chmod(0o755)
-            self.assertEqual(hc.unsafe_path_reason(root, "services/example.md"), "path-executable")
-            executable.chmod(0o644)
+            if os.name != "nt":  # Windows has no executable mode bit to set or detect
+                executable.chmod(0o755)
+                self.assertEqual(hc.unsafe_path_reason(root, "services/example.md"), "path-executable")
+                executable.chmod(0o644)
             self.assertIsNone(hc.unsafe_path_reason(root, "services/example.md"))
 
     def test_symlinked_component_is_refused(self) -> None:

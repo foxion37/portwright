@@ -145,9 +145,10 @@ class RemoteSkillsTest(unittest.TestCase):
             self.remote.load("skill://portwright/personal/aim/SKILL.md", commit="main")
 
     def test_token_file_missing_or_group_readable_is_refused(self):
-        os.chmod(self.token_file, 0o640)
-        with self.assertRaisesRegex(ValueError, "^token_file_invalid$"):
-            self.remote.entries()
+        if os.name != "nt":  # Windows keeps file privacy in ACLs, not mode bits
+            os.chmod(self.token_file, 0o640)
+            with self.assertRaisesRegex(ValueError, "^token_file_invalid$"):
+                self.remote.entries()
         missing = sr.RemoteSkills(self.worker.url, self.token_file.parent / "absent", allow_http=True)
         with self.assertRaisesRegex(ValueError, "^token_file_invalid$"):
             missing.entries()

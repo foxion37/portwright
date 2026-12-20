@@ -21,6 +21,9 @@ import publish_release  # noqa: E402
 from portwright import hub_contracts, lesson_cli, lesson_find  # noqa: E402
 from tests.test_skill_bundles import UUID_A, TempRepo, canon_note, git, write_note  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _launcher import cli_cmd, home_env, launcher_text  # noqa: E402
+
 VECTORS = json.loads((ROOT / "tests/fixtures/hub/error-signature-vectors.json").read_text(encoding="utf-8"))
 
 
@@ -337,7 +340,7 @@ class CliTest(TempRepo):
         git(self.home, "commit", "-qm", "home")
 
     def run_cli(self, *args: str, stdin: bytes = b"", home: Path | None = None) -> subprocess.CompletedProcess:
-        return subprocess.run([str(ROOT / "bin/portwright"), "lesson", "find", *args,
+        return subprocess.run([*cli_cmd(), "lesson", "find", *args,
                                "--home", str(home or self.home), "--offline"],
                               input=stdin, capture_output=True, timeout=60)
 
