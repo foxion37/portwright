@@ -455,18 +455,21 @@ class TestNodeYamlFallback(unittest.TestCase):
     """A runtime without the `yaml` package means "no parser" (fall back to the stdlib
     parser), whichever runtime says it. bun words it differently from node."""
 
-    def _run(self, which: dict, stderr: str) -> tuple[object, list]:
+    def _run(self, which: dict, stderr: str, returncode: int = 1, stdout: str = "", cached: "list | None" = None) -> "tuple[object, list]":
         calls: list = []
 
         def fake_run(args, **kwargs):
             calls.append(args)
-            return subprocess.CompletedProcess(args, 1, stdout="", stderr=stderr)
+            return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr=stderr)
 
         with mock.patch.object(pub, "_NODE_YAML", None), \
                 mock.patch.object(pub, "_NODE_YAML_MISSING", False), \
                 mock.patch.object(pub.shutil, "which", side_effect=lambda name: which.get(name)), \
                 mock.patch.object(pub.subprocess, "run", side_effect=fake_run):
-            return pub._node_yaml("name: x\n"), calls
+            result = pub._node_yaml("name: x\n")
+            if cached is not None:
+                cached.append(pub._NODE_YAML)
+            return result, calls
 
     def test_bun_without_the_package_falls_back(self) -> None:
         result, calls = self._run(
@@ -485,6 +488,15 @@ class TestNodeYamlFallback(unittest.TestCase):
         self.assertIsNone(result)
         self.assertTrue(calls)
         self.assertFalse(any("--no-install" in args for args in calls), calls)
+
+    def test_bun_exiting_zero_with_no_output_falls_back(self) -> None:
+        for stdout in ("", "\n", "not json"):
+            with self.subTest(stdout=stdout):
+                cached: list = []
+                result, calls = self._run({"bun": "/usr/local/bin/bun"}, "", returncode=0, stdout=stdout, cached=cached)
+                self.assertIsNone(result)
+                self.assertTrue(calls)
+                self.assertEqual(cached, [None])  # read inside the patch: nothing was cached as a parser
 
     def test_real_parse_error_is_still_refused(self) -> None:
         with self.assertRaises(SystemExit):

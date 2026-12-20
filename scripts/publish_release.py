@@ -90,8 +90,14 @@ def _node_yaml(block: str) -> dict | None:
         except OSError:
             continue
         if run.returncode == 0:
+            # Some bun releases exit 0 with no output when `yaml` is missing under --no-install;
+            # an empty or non-JSON answer means "no parser here", never a result to trust or cache.
+            try:
+                parsed = json.loads(run.stdout)
+            except ValueError:
+                continue
             _NODE_YAML = (runtime, anchor)
-            return json.loads(run.stdout)
+            return parsed
         # node says "Cannot find module"; bun says "Cannot find package". Either means no parser.
         if any(sign in run.stderr for sign in ("Cannot find module", "MODULE_NOT_FOUND", "Cannot find package")):
             if _NODE_YAML:
