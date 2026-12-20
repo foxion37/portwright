@@ -19,7 +19,7 @@ It is not a gateway, a policy engine, a background server, an audit pipeline, or
 
 This repository is a one-way export from a private workstation repository. **Commits made directly here are overwritten by the next export.**
 
-That is deliberate: the source repository also holds personal notes that must never be published, so publication is a filtered build rather than a mirror. See [Roles and scope](docs/roles-and-scope.md) and [CONTRIBUTING.md](CONTRIBUTING.md). Until the planned Hub MCP submission path arrives in M2, this public tree does not accept lesson contributions; never submit lesson text through GitHub Issue/PR free-form bodies.
+That is deliberate: the source repository also holds personal notes that must never be published, so publication is a filtered build rather than a mirror. See [Roles and scope](docs/roles-and-scope.md) and [CONTRIBUTING.md](CONTRIBUTING.md). This public tree does not accept lesson contributions; Lessons go to the shared Hub through its MCP submission tools (invite token required). Never submit lesson text through GitHub Issue/PR free-form bodies.
 
 ## Two absolute rules
 

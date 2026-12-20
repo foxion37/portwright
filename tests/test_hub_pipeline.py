@@ -745,7 +745,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.fixture.handle(self, "PUT")
 
 
-def test_origin(raw: str) -> str:
+def fixture_origin(raw: str) -> str:
     """Allow the loopback HTTP fixture; every other origin keeps the https rule."""
     if raw.startswith("http://127.0.0.1:"):
         return raw.rstrip("/")
@@ -1341,7 +1341,7 @@ class HubClientTests(unittest.TestCase):
     def setUp(self):
         self.fixture = HubFixture()
         self.addCleanup(self.fixture.close)
-        self.clean_patch = patch.object(hp, "_clean_origin", test_origin)
+        self.clean_patch = patch.object(hp, "_clean_origin", fixture_origin)
         self.clean_patch.start()
         self.addCleanup(self.clean_patch.stop)
         self.client = hp.HubClient(self.fixture.url, "workflow-token")
@@ -1447,7 +1447,7 @@ class RunPipelineTests(unittest.TestCase):
         self.jev.mkdir(parents=True, exist_ok=True)
         self.fetch_patch = patch.object(hp.doc_cache, "fetch_document", lambda url, hosts, prefixes: "Acme deploy docs. " + "x" * 40)
         self.fetch_patch.start()
-        self.clean_patch = patch.object(hp, "_clean_origin", test_origin)
+        self.clean_patch = patch.object(hp, "_clean_origin", fixture_origin)
         self.clean_patch.start()
         env = {"HUB_WORKFLOW_TOKEN": "workflow-token", "PORTWRIGHT_JEV_FIXTURES": str(self.jev)}
         self.env_patch = patch.dict(os.environ, env, clear=False)
@@ -2273,7 +2273,7 @@ class ReviewRevisionTests(unittest.TestCase):
         self.commons = make_commons(self.tmp)
         self.fixture = HubFixture()
         self.addCleanup(self.fixture.close)
-        self.clean_patch = patch.object(hp, "_clean_origin", test_origin)
+        self.clean_patch = patch.object(hp, "_clean_origin", fixture_origin)
         self.clean_patch.start()
         self.addCleanup(self.clean_patch.stop)
         self.revision = "sha256:" + "a" * 64
@@ -2377,7 +2377,7 @@ class MigrateNotesTests(unittest.TestCase):
         write_jev_fixture(self.jev, f"hub-gate-{self.migration_intake_id}")
         self.fetch_patch = patch.object(hp.doc_cache, "fetch_document", lambda url, hosts, prefixes: "Acme deploy docs. " + "x" * 40)
         self.fetch_patch.start()
-        self.clean_patch = patch.object(hp, "_clean_origin", test_origin)
+        self.clean_patch = patch.object(hp, "_clean_origin", fixture_origin)
         self.clean_patch.start()
         self.env_patch = patch.dict(os.environ, {"HUB_WORKFLOW_TOKEN": "workflow-token", "PORTWRIGHT_JEV_FIXTURES": str(self.jev)}, clear=False)
         self.env_patch.start()
@@ -2593,7 +2593,7 @@ class LifecycleProgressionTests(CliIntegrationTests):
             self._events(note_id, revision),
             int(time.time()),
         )
-        client = hp.HubClient(test_origin(self.fixture.url), "workflow-token")
+        client = hp.HubClient(fixture_origin(self.fixture.url), "workflow-token")
         status, _ = client.review(
             note_id=note_id,
             revision=revision,
@@ -2618,7 +2618,7 @@ class LifecycleProgressionTests(CliIntegrationTests):
 
     def _delivered(self) -> dict[tuple[str, str], str]:
         repo = hp.CommonsRepo(self.commons)
-        status, body = hp.HubClient(test_origin(self.fixture.url), "workflow-token").sync(include_trial=True)
+        status, body = hp.HubClient(fixture_origin(self.fixture.url), "workflow-token").sync(include_trial=True)
         self.assertEqual(status, 200)
         return {(note["note_id"], note["revision"]): note["grade"] for note in body["notes"]}
 

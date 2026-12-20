@@ -48,7 +48,7 @@ the identity.
 - macOS or Linux with a POSIX shell. Windows is not exercised.
 - The baseline local workflow (`check`, `preflight`, `memory`, `client`) needs no
   credentials and no network. `update` needs `git` access to `origin`. If you
-  configure a Hub (`hub sync`, invite-only) or a JEV judge, those features
+  configure a Hub sync (`hub sync`, invite-only; anonymous lesson lookup needs no token) or a JEV judge, those features
   use the network and their own credentials; neither is part of installation.
 
 ## Install
@@ -77,9 +77,9 @@ Choose how the clone follows upstream (this is the only upgrade decision):
 | Choice | Command | Later upgrade |
 |---|---|---|
 | Tracking `main` (default after clone) | nothing more | `"$PW/bin/portwright" update` — fetches `origin/main`, refuses if your local edits collide with incoming files, otherwise a guarded `git pull --ff-only`, then re-validates stale notes and refreshes configured docs. New notes arrive with it. |
-| Pinned release | `git -C "$PW" checkout v4.0.2` | Manual: `git -C "$PW" fetch --tags && git -C "$PW" checkout <newer-tag>`. Do not use `update` on a detached tag checkout — it always targets `origin/main`, and that case is not verified. |
+| Pinned release | `git -C "$PW" checkout v4.6.1` | Manual: `git -C "$PW" fetch --tags && git -C "$PW" checkout <newer-tag>`. Do not use `update` on a detached tag checkout — it always targets `origin/main`, and that case is not verified. |
 
-Releases are tags like `v4.0.2`. Your own notes (`services/_drafts/`,
+Releases are tags like `v4.6.1`. Your own notes (`services/_drafts/`,
 `failures/_drafts/`, promoted notes) are written **into the clone**, so a
 tracking-`main` update can collide with your edits; `update --dry-run --json`
 previews that first.

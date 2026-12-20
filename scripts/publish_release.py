@@ -83,13 +83,17 @@ def _node_yaml(block: str) -> dict | None:
     ]
     for runtime, anchor in pairs:
         try:
-            run = subprocess.run([runtime, "-e", script, anchor], input=block, capture_output=True, text=True, timeout=30)
+            # bun auto-installs a missing package from the network unless told not to; keep the
+            # result independent of the network and of whatever `yaml` version it would fetch.
+            flags = ["--no-install"] if Path(runtime).name.startswith("bun") else []
+            run = subprocess.run([runtime, *flags, "-e", script, anchor], input=block, capture_output=True, text=True, timeout=30)
         except OSError:
             continue
         if run.returncode == 0:
             _NODE_YAML = (runtime, anchor)
             return json.loads(run.stdout)
-        if "Cannot find module" in run.stderr or "MODULE_NOT_FOUND" in run.stderr:
+        # node says "Cannot find module"; bun says "Cannot find package". Either means no parser.
+        if any(sign in run.stderr for sign in ("Cannot find module", "MODULE_NOT_FOUND", "Cannot find package")):
             if _NODE_YAML:
                 break
             continue

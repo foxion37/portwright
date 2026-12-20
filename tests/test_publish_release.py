@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -448,6 +449,46 @@ class TestFrontmatter(unittest.TestCase):
             return
         else:
             self.assertEqual(meta["description"], "folded text")
+
+
+class TestNodeYamlFallback(unittest.TestCase):
+    """A runtime without the `yaml` package means "no parser" (fall back to the stdlib
+    parser), whichever runtime says it. bun words it differently from node."""
+
+    def _run(self, which: dict, stderr: str) -> tuple[object, list]:
+        calls: list = []
+
+        def fake_run(args, **kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 1, stdout="", stderr=stderr)
+
+        with mock.patch.object(pub, "_NODE_YAML", None), \
+                mock.patch.object(pub, "_NODE_YAML_MISSING", False), \
+                mock.patch.object(pub.shutil, "which", side_effect=lambda name: which.get(name)), \
+                mock.patch.object(pub.subprocess, "run", side_effect=fake_run):
+            return pub._node_yaml("name: x\n"), calls
+
+    def test_bun_without_the_package_falls_back(self) -> None:
+        result, calls = self._run(
+            {"bun": "/usr/local/bin/bun"},
+            "error: Cannot find package 'yaml' from '/repo/hub/noop.js'\n\nBun v1.4.5 (Linux x64)\n",
+        )
+        self.assertIsNone(result)
+        self.assertTrue(calls)
+        self.assertTrue(all("--no-install" in args for args in calls), calls)
+
+    def test_node_without_the_package_falls_back(self) -> None:
+        result, calls = self._run(
+            {"node": "/usr/bin/node"},
+            "Error: Cannot find module 'yaml'\nRequire stack:\n- /repo/hub/noop.js\n{ code: 'MODULE_NOT_FOUND' }\n",
+        )
+        self.assertIsNone(result)
+        self.assertTrue(calls)
+        self.assertFalse(any("--no-install" in args for args in calls), calls)
+
+    def test_real_parse_error_is_still_refused(self) -> None:
+        with self.assertRaises(SystemExit):
+            self._run({"node": "/usr/bin/node"}, "YAMLParseError: Nested mappings are not allowed\n")
 
 
 if __name__ == "__main__":

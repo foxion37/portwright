@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Guides now describe the public Hub as it runs today: anonymous lookup of verified Lessons is open (what `setup` turns on), submitting stays invite-only, and the live SECRETS and INJECTION acceptance runs passed. They previously called the whole Hub invite-only and those runs unresolved. The install guide's release-tag examples now use `v4.6.1`.
+- Every CLI option and subcommand now has `--help` text, so `portwright <command> --help` explains each argument (where the content home defaults to, what `--intent` values mean, what a draft path is).
+- The public CONTRIBUTING and AGENTS guides no longer describe the Hub submission path as planned for M2; they point to the live MCP submission tools (invite token required) and note that lookup needs none.
+- README is now a short start page: a three-minute install for beginners at the top, then install, use and links. The full walk-through, how it works and credits moved to `docs/guide.md` (Korean: `docs/guide_KR.md`), which the public export now includes.
+- Messages an agent or user reads from the CLI are now English, like the rest of its output: `preflight`'s next action (CLI and MCP), the Cursor doctor and install text, and the SessionStart drift warning.
+
+### Fixed
+- pytest no longer collects the `test_origin` helper in `tests/test_hub_pipeline.py` as a test (renamed `fixture_origin`).
+- Release metadata falls back to the built-in frontmatter parser when bun is installed but hub's `yaml` package is not. Before, bun's "Cannot find package" message was read as invalid YAML, so publishing stopped and 29 unit tests failed on such machines. bun now also runs with `--no-install`, so it never fetches `yaml` from the network.
+
+### Added
+- `.github/workflows/tests.yml` runs the unit tests on macOS and on Linux with bun but without hub's packages.
+
 ## [4.6.1] - 2026-12-04
 
 ### Fixed

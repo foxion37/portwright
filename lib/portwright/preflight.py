@@ -142,30 +142,30 @@ class Preflight:
 
         if invalid:
             state = "cache-invalid"
-            next_action = "잘못된 cache 항목을 고친 뒤 portwright check를 다시 통과시키세요."
+            next_action = "Fix the invalid cache entry, then make portwright check pass again."
         elif procedure is None:
             state = "derive-required"
             executable = shlex.quote(str(PACKAGE_ROOT / "bin" / "portwright"))
             memory_root = shlex.quote(str(self.root))
             next_action = (
-                "현재 공식 문서에서 Procedure를 도출하고 memory draft를 만드세요. "
+                "Derive the Procedure from the current official docs and create a memory draft: "
                 f"{executable} memory draft procedure {service_id} --home {memory_root}"
             )
         elif intent == "instruct":
             state = "verify-required"
-            next_action = "User에게 사람 몫을 안내하기 직전에 현재 공식 문서로 경로를 다시 확인하세요."
+            next_action = "Re-check the path against the current official docs right before handing the human step to the User."
         elif procedure_status == "stale" or freshness.state == "stale":
             state = "stale-warning"
-            next_action = "현재 공식 문서에서 Procedure를 다시 도출한 뒤 Agent가 직접 실행하세요."
+            next_action = "Re-derive the Procedure from the current official docs, then let the Agent run it."
         else:
             state = "ready"
-            next_action = "캐시된 Procedure와 active Lesson을 적용해 Agent가 직접 실행하세요."
+            next_action = "Apply the cached Procedure and active Lessons and let the Agent run it."
             if freshness.action == "verify-required":
-                next_action += " 신선도는 unknown 이므로 실행 전 현재 문서 버전으로 --evidence-version 을 확인하세요."
+                next_action += " Freshness is unknown, so confirm the current docs version with --evidence-version before running."
         if tier.tier == "forbid":
-            next_action = "이 호출은 forbid 등급입니다. 사용자 승인 없이 실행하지 마세요. " + next_action
+            next_action = "This call is tier forbid. Do not run it without the user's approval. " + next_action
         elif tier.tier == "confirm":
-            next_action = "실행 전 사용자 확인이 필요합니다(confirm). " + next_action
+            next_action = "Ask the user before running (tier confirm). " + next_action
 
         return PreflightDecision(
             service_id=service_id,

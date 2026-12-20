@@ -242,7 +242,7 @@ class ClientManager:
     def remove(self, client_id: str) -> ClientHealth:
         spec = self._spec(client_id)
         if spec.mode == "manual":
-            return ClientHealth(client_id, "action-required", "Cursor User Rules에서 portwright managed block을 지우세요.")
+            return ClientHealth(client_id, "action-required", "Delete the portwright managed block from Cursor User Rules.")
         if spec.mcp:
             self._plan_mcp(spec.mcp, remove=True)
         if spec.mode == "managed":
@@ -262,7 +262,7 @@ class ClientManager:
     def inspect(self, client_id: str) -> ClientHealth:
         spec = self._spec(client_id)
         if spec.mode == "manual":
-            return ClientHealth(client_id, "manual", "Cursor User Rules는 파일로 검증할 수 없습니다.")
+            return ClientHealth(client_id, "manual", "Cursor User Rules cannot be verified from a file.")
         checks: list[bool] = []
         details: list[str] = []
         if spec.skills:
@@ -1108,8 +1108,8 @@ class ClientManager:
 
     def _cursor_instructions(self) -> str:
         return (
-            "Cursor User Rules는 파일로 안전하게 수정할 수 없습니다. "
-            "아래 내용을 Cursor Settings > Rules > User Rules에 한 번 붙여 넣으세요.\n\n"
+            "Cursor User Rules cannot be edited safely through a file. "
+            "Paste the text below once into Cursor Settings > Rules > User Rules.\n\n"
             f"{self._canonical_block()}"
         )
 
