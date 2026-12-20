@@ -17,8 +17,8 @@ portwright는 앱이나 서버가 아니라 **마크다운 노트 + 스킬 2개 
   포함되지 않으며 Node.js나 YAML 모듈이 필요할 수 있습니다. 가상환경은 선택입니다.
 - macOS 또는 Linux와 POSIX 셸. Windows는 검증하지 않았습니다.
 - 기본 로컬 워크플로(`check`, `preflight`, `memory`, `client`)는 자격 증명도 네트워크도
-  필요 없습니다. `update`는 `origin`에 대한 `git` 접근이 필요합니다. Hub(`hub sync`,
-  초대 전용)나 JEV 판정기를 설정하면 해당 기능은 네트워크와 별도 자격 증명을 쓰며
+  필요 없습니다. `update`는 `origin`에 대한 `git` 접근이 필요합니다. Hub 동기화(`hub sync`,
+  초대 전용. 익명 교훈 찾기는 토큰이 필요 없습니다)나 JEV 판정기를 설정하면 해당 기능은 네트워크와 별도 자격 증명을 쓰며
   설치에 포함되지 않습니다.
 
 ## 설치
@@ -47,9 +47,9 @@ git clone https://github.com/foxion37/portwright.git "$PW"
 | 선택 | 명령 | 이후 업그레이드 |
 |---|---|---|
 | `main` 추적(clone 직후 기본) | 추가 없음 | `"$PW/bin/portwright" update` — `origin/main`을 가져와, 내 수정과 충돌하는 파일이 있으면 거부하고, 아니면 보호된 `git pull --ff-only` 후 오래된 노트를 재검증하고 설정된 문서를 갱신합니다. 새 노트도 함께 들어옵니다. |
-| 릴리스 고정 | `git -C "$PW" checkout v4.0.2` | 수동: `git -C "$PW" fetch --tags && git -C "$PW" checkout <새-태그>`. detached 태그 체크아웃에서는 `update`를 쓰지 마세요. 항상 `origin/main`을 대상으로 하며 그 경우는 검증되지 않았습니다. |
+| 릴리스 고정 | `git -C "$PW" checkout v4.6.1` | 수동: `git -C "$PW" fetch --tags && git -C "$PW" checkout <새-태그>`. detached 태그 체크아웃에서는 `update`를 쓰지 마세요. 항상 `origin/main`을 대상으로 하며 그 경우는 검증되지 않았습니다. |
 
-릴리스는 `v4.0.2` 같은 태그입니다. 내가 만든 노트(`services/_drafts/`,
+릴리스는 `v4.6.1` 같은 태그입니다. 내가 만든 노트(`services/_drafts/`,
 `failures/_drafts/`, 승격된 노트)는 **클론 안에** 써지므로 `main` 추적 update와 충돌할
 수 있습니다. 먼저 `update --dry-run --json`으로 미리 확인하세요.
 

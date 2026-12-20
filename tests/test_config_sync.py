@@ -140,14 +140,14 @@ class SyncTest(Base):
         code, text = run("client", "doctor", "--quiet", *self.args)
         self.assertEqual(code, 0)
         self.assertEqual(
-            text, "[portwright] 연결 어긋남: claude-code 누락, oh-my-pi 누락 (portwright sync)\n"
+            text, "[portwright] connections out of sync: claude-code missing, oh-my-pi missing (portwright sync)\n"
         )
         self.assertEqual(run("sync", *self.args)[0], 0)
         self.assertEqual(run("client", "doctor", "--quiet", *self.args), (0, ""))
         run("client", "install", "codex", *self.args)
         code, text = run("client", "doctor", "--quiet", *self.args)
         self.assertEqual(code, 0)
-        self.assertEqual(text, "[portwright] 연결 어긋남: codex 미선언 (portwright sync)\n")
+        self.assertEqual(text, "[portwright] connections out of sync: codex undeclared (portwright sync)\n")
         self.assertEqual(run("client", "doctor", *self.args)[0], 1)
 
     def test_doctor_without_config_keeps_output_and_adds_hint(self) -> None:

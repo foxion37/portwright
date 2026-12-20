@@ -31,7 +31,7 @@ class FreshnessDecisionTableTests(unittest.TestCase):
         self.assertEqual(decision["freshness"]["state"], "stale")
         self.assertEqual(decision["freshness"]["action"], "derive-required")
         self.assertEqual(decision["state"], "stale-warning")
-        self.assertIn("다시 도출", decision["next_action"])
+        self.assertIn("Re-derive", decision["next_action"])
         self.assertIn("rule 1", decision["freshness"]["rationale"])
         self.assertIn("JEV noul contradiction 0.91", decision["freshness"]["rationale"])
         self.assertEqual(decision["freshness"]["compared"]["noul_contradicts"], 0.91)

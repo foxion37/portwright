@@ -4,7 +4,7 @@
 
 **This tree is generated.** It is a one-way export from a private workstation repository that also holds personal notes which must never be published. Commits made directly here are overwritten by the next export.
 
-Contributions of Procedures and Lessons are not accepted through this generated public repository before M2. The planned Hub MCP submission path will handle them once available; it is not live in v2.1.0. Do not send lesson text in GitHub Issue/PR free-form bodies. See [Roles and scope](docs/roles-and-scope.md) for the planned roles and intake boundary.
+Procedures and Lessons are not accepted through this generated public repository. They reach the shared public Hub through its MCP submission tools (`submit_lesson`, `confirm_lesson`, `report_failure`), which need an invite token from its Operator; looking up verified Lessons needs no token. Do not send lesson text in GitHub Issue/PR free-form bodies. See [Roles and scope](docs/roles-and-scope.md) for the roles and intake boundary.
 
 Code bugs in the CLI or Hub code can still be reported as issues; describe the behavior, not a lesson, and never paste logs or credentials.
 
@@ -25,7 +25,7 @@ Licensed under MIT; see [LICENSE](LICENSE). By contributing you agree your contr
 
 **이 트리는 생성물입니다.** 절대 공개되면 안 되는 개인 메모가 함께 있는 비공개 작업 저장소에서 단방향으로 내보낸 결과입니다. 여기에 직접 한 커밋은 다음 내보내기 때 덮입니다.
 
-M2 전에는 이 생성된 공개 저장소를 통해 절차나 교훈 기여를 받지 않습니다. 계획된 Hub MCP 제출 경로가 마련되면 그 경로로 받으며, v2.1.0에는 아직 제공되지 않습니다. GitHub Issue/PR의 자유 본문으로 교훈을 보내지 마세요. 계획된 역할과 접수 경계는 [역할과 범위](docs/roles-and-scope_KR.md)를 참고하세요.
+이 생성된 공개 저장소로는 절차나 교훈 기여를 받지 않습니다. 교훈은 공용 공개 Hub의 MCP 제출 도구(`submit_lesson`, `confirm_lesson`, `report_failure`)로 들어가며, 운영자에게 받은 초대 토큰이 필요합니다. 검증된 교훈을 찾는 데는 토큰이 필요 없습니다. GitHub Issue/PR의 자유 본문으로 교훈을 보내지 마세요. 역할과 접수 경계는 [역할과 범위](docs/roles-and-scope_KR.md)를 참고하세요.
 
 CLI나 Hub 코드의 버그는 지금처럼 이슈로 알려 주세요. 교훈 본문이 아니라 동작을 적고, 로그나 자격증명은 붙이지 마세요.
 
