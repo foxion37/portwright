@@ -15,11 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Messages an agent or user reads from the CLI are now English, like the rest of its output: `preflight`'s next action (CLI and MCP), the Cursor doctor and install text, and the SessionStart drift warning.
 
 ### Fixed
+- Release metadata also falls back to the built-in parser when bun exits successfully with empty or non-JSON output, which some bun releases do when `yaml` is missing; before, publishing stopped with a JSON error.
+- The shared pen-dev and figma Procedures no longer name a workstation's SSH host alias; the remote-Mac steps use a `<원격-호스트>` placeholder.
 - pytest no longer collects the `test_origin` helper in `tests/test_hub_pipeline.py` as a test (renamed `fixture_origin`).
 - Release metadata falls back to the built-in frontmatter parser when bun is installed but hub's `yaml` package is not. Before, bun's "Cannot find package" message was read as invalid YAML, so publishing stopped and 29 unit tests failed on such machines. bun now also runs with `--no-install`, so it never fetches `yaml` from the network.
 
 ### Added
-- `.github/workflows/tests.yml` runs the unit tests on macOS and on Linux with bun but without hub's packages.
+- The private source repository's CI runs the unit tests on macOS and on Linux with bun but without hub's packages (workflow files are not part of the public export).
 
 ## [4.6.1] - 2026-12-04
 
