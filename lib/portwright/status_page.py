@@ -9,6 +9,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from .compat import write_text
 from .clients import CLIENTS, ClientManager
 from .config import load_config, resolve_host
 from .contracts import PACKAGE_ROOT, parse_frontmatter, resource_path, split_frontmatter
@@ -19,6 +20,71 @@ TOP_SERVICES = 15
 RECENT_DRAFTS = 20
 RECENT_SESSIONS = 50
 UNKNOWN_FLAG = 2
+
+TEXT: dict[str, dict[str, str]] = {
+    "en": {
+        "title": "Portwright status",
+        "generated": "Generated {generated} · last {days} days · {home}",
+        "days_suffix": "{days} days",
+        "no_config": "No portwright.json yet. Declare each host's Clients in your content home and they will show up here.",
+        "current": " (this host)",
+        "undeclared_host": "This host {host} is not declared in portwright.json.",
+        "col_host": "Host", "col_client": "Client", "col_state": "State", "col_detail": "Detail",
+        "no_hosts": "No hosts declared.",
+        "col_lesson": "Lesson", "col_service": "Service", "col_reads": "Reads",
+        "no_lessons_read": "No lessons were read ahead in this window.",
+        "card_procedures": "Procedures", "card_lessons": "Lessons", "card_private": "Private", "card_drafts": "Draft notes",
+        "card_sessions": "Sessions ({days}d)", "card_preflight": "preflight ({days}d)", "card_learning": "Learning drafts ({days}d)",
+        "unknown_flag": "unknown {count}x repeated",
+        "sec_lessons": "Lessons read ahead", "sec_summary": "Summary", "sec_clients": "Hosts and Clients",
+        "sec_sessions": "Recent sessions", "sec_services": "Most-used services", "sec_stale": "Freshness warnings",
+        "sec_learning": "Recent learning evidence",
+        "col_date": "Date", "col_session": "Session id", "col_preflight": "preflight", "col_drafts": "Drafts",
+        "no_sessions": "No sessions in this window.",
+        "col_freshness": "Freshness mix", "col_flag": "Warning", "no_preflights": "No preflight records in this window.",
+        "col_note": "Note", "col_age": "Age", "no_stale": "No notes with last_verified older than {days} days.",
+        "col_time": "Time", "col_path": "Path", "col_kind": "Kind", "col_evidence": "Evidence",
+        "no_drafts": "No learning draft records.",
+        "missing": "missing {names}", "host_undeclared": "host not declared", "no_clients": "no Clients declared",
+        "counts_line": "procedures {procedures} · lessons {lessons} · private {private} · draft notes {drafts} · stale notes {stale}",
+        "clients_line": "Clients ({host}): {line}",
+        "window_line": "Last {days} days: sessions {sessions} · preflight {preflights} · learning drafts {learning}",
+        "full_line": "Full status: portwright status --open",
+    },
+    "ko": {
+        "title": "Portwright 현황",
+        "generated": "생성 {generated} · 최근 {days}일 · {home}",
+        "days_suffix": "{days}일",
+        "no_config": "portwright.json 이 없습니다. 콘텐츠 홈에 호스트별 Client 선언을 만들면 여기에 표시됩니다.",
+        "current": " (현재)",
+        "undeclared_host": "현재 호스트 {host} 는 portwright.json 에 선언되어 있지 않습니다.",
+        "col_host": "호스트", "col_client": "Client", "col_state": "상태", "col_detail": "상세",
+        "no_hosts": "선언된 호스트가 없습니다.",
+        "col_lesson": "교훈", "col_service": "서비스", "col_reads": "읽은 횟수",
+        "no_lessons_read": "기간 안에 미리 읽은 교훈이 없습니다.",
+        "card_procedures": "절차", "card_lessons": "교훈", "card_private": "비공개", "card_drafts": "초안 노트",
+        "card_sessions": "세션 ({days}일)", "card_preflight": "preflight ({days}일)", "card_learning": "학습 초안 ({days}일)",
+        "unknown_flag": "unknown {count}회 반복",
+        "sec_lessons": "미리 읽은 교훈", "sec_summary": "요약", "sec_clients": "호스트·Client 연결",
+        "sec_sessions": "최근 세션", "sec_services": "많이 쓴 서비스", "sec_stale": "신선도 주의",
+        "sec_learning": "최근 학습 근거",
+        "col_date": "날짜", "col_session": "세션 id", "col_preflight": "preflight", "col_drafts": "초안",
+        "no_sessions": "기간 안에 세션이 없습니다.",
+        "col_freshness": "신선도 분포", "col_flag": "주의", "no_preflights": "기간 안에 preflight 기록이 없습니다.",
+        "col_note": "노트", "col_age": "경과", "no_stale": "last_verified 가 {days}일 넘은 노트가 없습니다.",
+        "col_time": "시각", "col_path": "경로", "col_kind": "종류", "col_evidence": "근거",
+        "no_drafts": "학습 초안 기록이 없습니다.",
+        "missing": "누락 {names}", "host_undeclared": "호스트 미선언", "no_clients": "선언된 Client 없음",
+        "counts_line": "절차 {procedures} · 교훈 {lessons} · 비공개 {private} · 초안 노트 {drafts} · 오래된 노트 {stale}",
+        "clients_line": "Client 연결 ({host}): {line}",
+        "window_line": "최근 {days}일: 세션 {sessions} · preflight {preflights} · 학습 초안 {learning}",
+        "full_line": "전체 현황: portwright status --open",
+    },
+}
+
+
+def _text(lang: str) -> dict[str, str]:
+    return TEXT["ko" if lang == "ko" else "en"]
 
 CSS = """
 :root{color-scheme:light dark;--bg:#fff;--fg:#1c1c1e;--mut:#6b6b70;--line:#d9d9de;--card:#f5f5f7;--warn:#b25b00}
@@ -95,8 +161,9 @@ def _stale_entries(home: Path, today: date) -> list[dict[str, Any]]:
     return sorted(found, key=lambda item: (item["last_verified"], item["path"]))
 
 
-def _stale_notes(home: Path, today: date) -> list[list[object]]:
-    return [[entry["path"], entry["last_verified"], f"{entry['days']}일"] for entry in _stale_entries(home, today)]
+def _stale_notes(home: Path, today: date, lang: str = "en") -> list[list[object]]:
+    suffix = _text(lang)["days_suffix"]
+    return [[entry["path"], entry["last_verified"], suffix.format(days=entry["days"])] for entry in _stale_entries(home, today)]
 
 
 def _draft_rows(home: Path) -> list[dict[str, Any]]:
@@ -113,13 +180,14 @@ def _draft_rows(home: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _clients_section(home: Path, user_home: Path) -> str:
+def _clients_section(home: Path, user_home: Path, lang: str = "en") -> str:
+    t = _text(lang)
     try:
         config = load_config(home)
     except ValueError as error:
         return f'<p class="warn">portwright.json: {_e(error)}</p>'
     if config is None:
-        return '<p class="mut">portwright.json 이 없습니다. 콘텐츠 홈에 호스트별 Client 선언을 만들면 여기에 표시됩니다.</p>'
+        return f'<p class="mut">{_e(t["no_config"])}</p>'
     current = resolve_host(config)
     manager = ClientManager(home, user_home)
     rows: list[list[object]] = []
@@ -133,9 +201,9 @@ def _clients_section(home: Path, user_home: Path) -> str:
                     state, detail = health.state, health.detail
                 except (OSError, RuntimeError, ValueError) as error:
                     state, detail = "error", str(error)
-            rows.append([name + (" (현재)" if here else ""), client_id, state or "-", detail or "-"])
-    note = "" if current in config.hosts else f'<p class="mut">현재 호스트 {_e(current)} 는 portwright.json 에 선언되어 있지 않습니다.</p>'
-    return note + _table(["호스트", "Client", "상태", "상세"], rows, "선언된 호스트가 없습니다.")
+            rows.append([name + (t["current"] if here else ""), client_id, state or "-", detail or "-"])
+    note = "" if current in config.hosts else f'<p class="mut">{_e(t["undeclared_host"].format(host=current))}</p>'
+    return note + _table([t["col_host"], t["col_client"], t["col_state"], t["col_detail"]], rows, t["no_hosts"])
 
 
 def _clients_state(home: Path, user_home: Path) -> dict[str, Any]:
@@ -177,17 +245,22 @@ def _clients_state(home: Path, user_home: Path) -> dict[str, Any]:
             "no_config": False, "host_undeclared": host_undeclared}
 
 
-def _lessons_section(home: Path, days: int, today: date) -> str:
+def _lessons_section(home: Path, days: int, today: date, lang: str = "en") -> str:
     from .report import collect_report, render_report_lines
 
+    t = _text(lang)
     report = collect_report(home, days=days, today=today)
-    parts = render_report_lines(report, "ko")
+    parts = render_report_lines(report, lang)
     paragraphs = "".join(f"<p>{_e(line)}</p>" for line in parts["head"] + parts["tail"])
-    rows = [[item["summary_ko"], item["service"], item["reads"]] for item in report["top_lessons"]]
-    return paragraphs + _table(["교훈", "서비스", "읽은 횟수"], rows, "기간 안에 미리 읽은 교훈이 없습니다.")
+    key = "summary_ko" if lang == "ko" else "summary_en"
+    rows = [[item[key], item["service"], item["reads"]] for item in report["top_lessons"]]
+    return paragraphs + _table([t["col_lesson"], t["col_service"], t["col_reads"]], rows, t["no_lessons_read"])
 
 
-def render_status(home: Path, *, days: int = 30, user_home: Path | None = None, today: date | None = None) -> str:
+def render_status(home: Path, *, days: int = 30, user_home: Path | None = None, today: date | None = None,
+                  lang: str = "en") -> str:
+    t = _text(lang)
+    lang = "ko" if lang == "ko" else "en"
     home = Path(home).resolve()
     today = today or date.today()
     user_home = user_home or Path.home()
@@ -199,8 +272,10 @@ def render_status(home: Path, *, days: int = 30, user_home: Path | None = None, 
     drafts_all = _draft_rows(home)
     drafts_window = [row for row in drafts_all if str(row.get("ts", ""))[:10] >= cutoff]
 
-    cards = [("절차", counts["procedures"]), ("교훈", counts["lessons"]), ("비공개", counts["private"]), ("초안 노트", counts["drafts"]),
-             (f"세션 ({days}일)", len(sessions)), (f"preflight ({days}일)", len(ledger)), (f"학습 초안 ({days}일)", len(drafts_window))]
+    cards = [(t["card_procedures"], counts["procedures"]), (t["card_lessons"], counts["lessons"]),
+             (t["card_private"], counts["private"]), (t["card_drafts"], counts["drafts"]),
+             (t["card_sessions"].format(days=days), len(sessions)), (t["card_preflight"].format(days=days), len(ledger)),
+             (t["card_learning"].format(days=days), len(drafts_window))]
     summary = '<div class="cards">' + "".join(f'<div class="card"><b>{_e(n)}</b>{_e(label)}</div>' for label, n in cards) + "</div>"
 
     session_rows = [[s.date, s.host, s.client, s.id, s.preflights, s.drafts] for s in sessions[:RECENT_SESSIONS]]
@@ -217,38 +292,41 @@ def render_status(home: Path, *, days: int = 30, user_home: Path | None = None, 
     for service, stats in sorted(usage.items(), key=lambda item: (-item[1]["total"], item[0]))[:TOP_SERVICES]:
         mix = ", ".join(f"{k} {v}" for k, v in sorted(stats.items()) if k != "total")
         unknown = stats.get("unknown", 0)
-        flag = _Raw(f'<span class="warn">unknown {unknown}회 반복</span>') if unknown >= UNKNOWN_FLAG else "-"
+        flag = _Raw(f'<span class="warn">{_e(t["unknown_flag"].format(count=unknown))}</span>') if unknown >= UNKNOWN_FLAG else "-"
         service_rows.append([service, stats["total"], mix, flag])
 
     draft_rows = [[row.get("ts", ""), row.get("path", ""), row.get("kind", ""),
                    "; ".join(str(item) for item in row["evidence"]) if isinstance(row.get("evidence"), list) else row.get("evidence", "")]
                   for row in reversed(drafts_all[-RECENT_DRAFTS:])]
 
-    stale = _stale_notes(home, today)
+    stale = _stale_notes(home, today, lang)
     generated = datetime.now().strftime("%Y-%m-%d %H:%M")
     sections = [
-        ("미리 읽은 교훈", _lessons_section(home, days, today)),
-        ("요약", summary),
-        ("호스트·Client 연결", _clients_section(home, user_home)),
-        ("최근 세션", _table(["날짜", "호스트", "Client", "세션 id", "preflight", "초안"], session_rows, "기간 안에 세션이 없습니다.")),
-        ("많이 쓴 서비스", _table(["서비스", "preflight", "신선도 분포", "주의"], service_rows, "기간 안에 preflight 기록이 없습니다.")),
-        ("신선도 주의", _table(["노트", "last_verified", "경과"], stale, f"last_verified 가 {STALE_DAYS}일 넘은 노트가 없습니다.")),
-        ("최근 학습 근거", _table(["시각", "경로", "종류", "근거"], draft_rows, "학습 초안 기록이 없습니다.")),
+        (t["sec_lessons"], _lessons_section(home, days, today, lang)),
+        (t["sec_summary"], summary),
+        (t["sec_clients"], _clients_section(home, user_home, lang)),
+        (t["sec_sessions"], _table([t["col_date"], t["col_host"], t["col_client"], t["col_session"], t["col_preflight"],
+                                    t["col_drafts"]], session_rows, t["no_sessions"])),
+        (t["sec_services"], _table([t["col_service"], t["col_preflight"], t["col_freshness"], t["col_flag"]],
+                                   service_rows, t["no_preflights"])),
+        (t["sec_stale"], _table([t["col_note"], "last_verified", t["col_age"]], stale, t["no_stale"].format(days=STALE_DAYS))),
+        (t["sec_learning"], _table([t["col_time"], t["col_path"], t["col_kind"], t["col_evidence"]], draft_rows, t["no_drafts"])),
     ]
     body = "".join(f"<section><h2>{_e(title)}</h2>{content}</section>" for title, content in sections)
     return (
-        '<!doctype html><html lang="ko"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Portwright 현황</title>'
-        f"<style>{CSS}</style></head><body><main><h1>Portwright 현황</h1>"
-        f'<p class="mut">생성 {_e(generated)} · 최근 {_e(days)}일 · {_e(home)}</p>{body}</main></body></html>\n'
+        f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8">'
+        f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{_e(t["title"])}</title>'
+        f"<style>{CSS}</style></head><body><main><h1>{_e(t['title'])}</h1>"
+        f'<p class="mut">{_e(t["generated"].format(generated=generated, days=days, home=home))}</p>{body}</main></body></html>\n'
     )
 
 
-def write_status(home: Path, out: Path | None, *, days: int = 30, user_home: Path | None = None) -> Path:
+def write_status(home: Path, out: Path | None, *, days: int = 30, user_home: Path | None = None,
+                 lang: str = "en") -> Path:
     home = Path(home).resolve()
     target = Path(out).expanduser().resolve() if out else home / "_local" / "status.html"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(render_status(home, days=days, user_home=user_home), encoding="utf-8")
+    write_text(target, render_status(home, days=days, user_home=user_home, lang=lang))
     return target
 
 
@@ -283,7 +361,8 @@ def collect_status(home: Path, *, days: int = 30, user_home: Path | None = None,
     }
 
 
-def render_text(status: dict[str, Any]) -> str:
+def render_text(status: dict[str, Any], lang: str = "en") -> str:
+    t = _text(lang)
     counts = status["counts"]
     clients = status["clients"]
     ok = [client["client"] for client in clients if client["state"] == "ok"]
@@ -291,24 +370,30 @@ def render_text(status: dict[str, Any]) -> str:
     if clients:
         parts = [f"{name} ok" for name in ok]
         if missing:
-            parts.append("누락 " + ", ".join(missing))
+            parts.append(t["missing"].format(names=", ".join(missing)))
         client_line = " · ".join(parts)
     else:
-        client_line = "호스트 미선언" if status["host_undeclared"] else "선언된 Client 없음"
+        client_line = t["host_undeclared"] if status["host_undeclared"] else t["no_clients"]
     lines = [
         f"portwright {status['version']} — {status['home']}",
-        (f"절차 {counts['procedures']} · 교훈 {counts['lessons']} · 비공개 {counts['private']} · "
-         f"초안 노트 {counts['drafts']} · 오래된 노트 {status['stale_count']}"),
-        f"Client 연결 ({status['host']}): {client_line}",
-        (f"최근 {status['window_days']}일: 세션 {status['sessions']} · "
-         f"preflight {status['preflights']} · 학습 초안 {status['learning_drafts']}"),
-        "전체 현황: portwright status --open",
+        t["counts_line"].format(procedures=counts["procedures"], lessons=counts["lessons"], private=counts["private"],
+                                drafts=counts["drafts"], stale=status["stale_count"]),
+        t["clients_line"].format(host=status["host"], line=client_line),
+        t["window_line"].format(days=status["window_days"], sessions=status["sessions"],
+                                preflights=status["preflights"], learning=status["learning_drafts"]),
+        t["full_line"],
     ]
     return "\n".join(lines) + "\n"
 
 
 def open_page(path: Path) -> None:
     """Best effort: open the page in the default browser."""
+    if sys.platform == "win32":
+        try:
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        except OSError:
+            pass
+        return
     command = "open" if sys.platform == "darwin" else "xdg-open"
     try:
         subprocess.run([command, str(path)], check=False, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 from .clients import CLIENTS, ClientManager
+from .compat import shown_command, write_text
 from .config import CONFIG_FILE, load_config, resolve_host
 from .contracts import PACKAGE_ROOT
 from .hub_sync import PUBLIC_HUB_URL
@@ -40,7 +41,7 @@ def _atomic_write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
             stream.write(text)
         # mkstemp creates 0600; keep an existing file's mode, give a new one the usual 0644.
         os.chmod(temp, (path.stat().st_mode & 0o7777) if path.exists() else 0o644)
@@ -152,7 +153,7 @@ def run_setup(args: argparse.Namespace) -> int:
             print("Shared lessons: on. When a tool fails, the one-line error is screened for secrets and sent to the "
                   "public Portwright Hub to look up verified lessons. "
                   f"Turn off: delete {hub_path} (pass --no-hub on fresh setup).")
-        executable = shlex.quote(str(PACKAGE_ROOT / "bin" / "portwright"))
+        executable = shown_command(PACKAGE_ROOT)
         print(f"Next: use your agent as usual. See what it learned: {executable} report --open")
         print(DEEPSEEK)
     return 1 if failures else 0

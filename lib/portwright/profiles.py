@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
@@ -110,9 +111,12 @@ class ProfileRouter:
             return ProfileResolution(profile, (explicit,), "explicit", "selected with --profile")
 
         cwd_text = str(cwd.resolve())
+        # normcase folds case and separators on Windows and is a no-op on POSIX.
+        here = os.path.normcase(cwd_text)
         matches = [
             profile for profile in profiles
-            if cwd_text == profile.project_path or cwd_text.startswith(profile.project_path.rstrip("/") + "/")
+            if here == os.path.normcase(profile.project_path)
+            or here.startswith(os.path.normcase(profile.project_path).rstrip("/\\") + os.sep)
         ]
         if len(matches) == 1:
             return ProfileResolution(matches[0], (matches[0].id,), "path", "cwd is inside project_path")

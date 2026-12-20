@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .browser import select_menu
 from .clients import CLIENTS, ClientManager
+from .compat import quote, shown_command, write_text
 from .config import CONFIG_FILE, Config, load_config, resolve_host
 from .contracts import ContractCatalog, PACKAGE_ROOT, render_report, resource_path
 from .jev import JevClient
@@ -43,7 +44,7 @@ def _write_content_home_pointer(root: Path, user_home: Path) -> bool:
         if pointer.is_file() and pointer.read_text(encoding="utf-8") == line:
             return False
         pointer.parent.mkdir(parents=True, exist_ok=True)
-        pointer.write_text(line, encoding="utf-8")
+        write_text(pointer, line)
     except OSError:
         return False
     return True
@@ -187,7 +188,8 @@ def _parser() -> argparse.ArgumentParser:
     status_page.add_argument("--days", type=int, default=30, help="Window for sessions, preflights and drafts (default 30)")
     status_page.add_argument("--user-home", help="Home directory whose Client settings are read or changed (default: your home)")
     status_page.add_argument("--json", action="store_true", help="Print a single-line JSON summary; no HTML is written")
-    status_page.add_argument("--text", action="store_true", help="Print a short Korean text summary; no HTML is written")
+    status_page.add_argument("--text", action="store_true", help="Print a short text summary; no HTML is written")
+    status_page.add_argument("--lang", choices=("ko", "en"), help="Page and summary language (default: ko when LANG starts with ko, else en)")
     status_page.add_argument("--open", action="store_true", help="Open the page in the default browser")
 
     report = sub.add_parser("report", help="Show in plain words how often your agent read Lessons before using a tool")
@@ -396,8 +398,8 @@ def _memory(args: argparse.Namespace) -> int:
             return 1
         state = "DRAFT CREATED" if result.created else "DRAFT EXISTS"
         print(f"{state}: {result.path.relative_to(lifecycle.root)}")
-        executable = shlex.quote(str(PACKAGE_ROOT / "bin" / "portwright"))
-        memory_root = shlex.quote(str(lifecycle.root))
+        executable = shown_command(PACKAGE_ROOT)
+        memory_root = quote(str(lifecycle.root))
         print(
             "Next: edit the draft, then run "
             f"{executable} memory promote {result.path.relative_to(lifecycle.root)} "
@@ -576,13 +578,14 @@ def _report(args: argparse.Namespace) -> int:
     from .status_page import open_page, write_status
 
     root = _root(args.home)
+    lang = args.lang or default_lang()
     report = collect_report(root, days=args.days)
     if args.json:
         print(json.dumps(report, ensure_ascii=False))
     else:
-        print(render_report_text(report, args.lang or default_lang()))
+        print(render_report_text(report, lang))
     if args.open:
-        page = write_status(root, None, days=30)
+        page = write_status(root, None, days=30, lang=lang)
         open_page(page)
         print(page, file=sys.stderr if args.json else sys.stdout)
     return 0
@@ -644,17 +647,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "report":
             return _report(args)
         if args.command == "status":
+            from .report import default_lang
             from .status_page import collect_status, open_page, render_text, write_status
 
+            lang = args.lang or default_lang()
             user_home = Path(args.user_home).expanduser().resolve() if args.user_home else None
             if args.json or args.text:
                 status = collect_status(_root(args.home), days=args.days, user_home=user_home)
                 if args.json:
                     print(json.dumps(status, ensure_ascii=False))
                 else:
-                    print(render_text(status), end="")
+                    print(render_text(status, lang), end="")
                 return 0
-            page = write_status(_root(args.home), Path(args.out) if args.out else None, days=args.days, user_home=user_home)
+            page = write_status(_root(args.home), Path(args.out) if args.out else None, days=args.days, user_home=user_home, lang=lang)
             print(page)
             if args.open:
                 open_page(page)

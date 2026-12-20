@@ -12,12 +12,18 @@ When an agent gets stuck on a service such as Vercel, GitHub or Cloudflare, it r
 
 ## Start in 3 minutes
 
-You do not need to code. If you can paste one line into a terminal, that is enough; this works for beginners and non-developers. You need macOS or Linux with `git` and `python3` 3.9 or newer, and at least one AI agent already installed (Claude Code, Codex, Gemini CLI, Grok Build, OpenCode, Oh My Pi or Hermes).
+You do not need to code. If you can paste one line into a terminal, that is enough; this works for beginners and non-developers. You need macOS, Linux or Windows with `git` and Python 3.9 or newer, and at least one AI agent already installed (Claude Code, Codex, Gemini CLI, Grok Build, OpenCode, Oh My Pi or Hermes).
 
 1. **Install.** Paste this into a terminal:
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/foxion37/portwright/main/install.sh | sh
+   ```
+
+   On Windows, paste this into PowerShell instead:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/foxion37/portwright/main/install.ps1 | iex
    ```
 
    It finds the agents you already have and connects them. Each connected agent gets one `[OK]` line, for example `[OK] claude-code: ... mcp=ok`.
@@ -30,7 +36,7 @@ To see what it has learned so far:
 portwright report
 ```
 
-If your shell says `portwright: command not found`, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile (the installer prints this line when it is needed), or run `~/.local/bin/portwright report`. Re-run the install line any time to update.
+If your shell says `portwright: command not found`, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile (the installer prints this line when it is needed), or run `~/.local/bin/portwright report`. On Windows the installer adds `%USERPROFILE%\.local\bin` to your user PATH; open a new terminal. Re-run the install line any time to update.
 
 ## In Plain Words
 

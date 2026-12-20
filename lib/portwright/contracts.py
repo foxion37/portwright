@@ -598,7 +598,8 @@ class ContractCatalog:
             if result.path.stem != profile_id:
                 result.issues.append(Issue("filename", f"must be {profile_id}.md to match id"))
         project_path = result.data.get("project_path")
-        if isinstance(project_path, str) and not project_path.startswith(("/", "~")):
+        if isinstance(project_path, str) and not (project_path.startswith(("/", "~"))
+                                                  or re.match(r"^[A-Za-z]:[\\/]", project_path)):
             result.issues.append(Issue("project_path", "must be an absolute path"))
         for item in result.data.get("databases", []) or []:
             if isinstance(item, str) and ":" not in item:

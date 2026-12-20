@@ -1031,6 +1031,8 @@ def wire_main(argv):
 # --------------------------------------------------------------------------
 # Tests
 # --------------------------------------------------------------------------
+@unittest.skipIf(os.name == "nt", "scripts/verify_hub.py is the operator's Hub acceptance tool for macOS/Linux "
+                                  "(wrangler, /tmp, shebang fakes); it is not part of the Windows install")
 class VerifyHubTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

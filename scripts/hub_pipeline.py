@@ -45,12 +45,13 @@ def failure_line(error: BaseException) -> str:
     elif isinstance(error, subprocess.CalledProcessError):
         parts.append(f"exit_{error.returncode}")
     elif isinstance(error, OSError) and error.errno is not None:
-        parts.append(errno.errorcode.get(error.errno, "errno"))
+        name = errno.errorcode.get(error.errno, "errno")
+        parts.append(name[3:] if name.startswith("WSAE") else name)  # Windows socket names: WSAECONNRESET
     elif error.args and isinstance(error.args[0], str) and _REASON.fullmatch(error.args[0]):
         parts.append(error.args[0])
     frames = [frame for frame in traceback.extract_tb(error.__traceback__)
               if Path(frame.filename).resolve().is_relative_to(ROOT)]
-    where = f" at {Path(frames[-1].filename).resolve().relative_to(ROOT)}:{frames[-1].lineno} {frames[-1].name}" if frames else ""
+    where = f" at {Path(frames[-1].filename).resolve().relative_to(ROOT).as_posix()}:{frames[-1].lineno} {frames[-1].name}" if frames else ""
     return "HUB_PIPELINE_FAILED " + ":".join(parts) + where
 
 

@@ -6,6 +6,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from .compat import quote, shown_command
 from .contracts import ContractCatalog, PACKAGE_ROOT, SERVICE_ID_RE
 from .doc_cache import load_document
 from .jev import JevBatch, JevClient
@@ -145,8 +146,8 @@ class Preflight:
             next_action = "Fix the invalid cache entry, then make portwright check pass again."
         elif procedure is None:
             state = "derive-required"
-            executable = shlex.quote(str(PACKAGE_ROOT / "bin" / "portwright"))
-            memory_root = shlex.quote(str(self.root))
+            executable = shown_command(PACKAGE_ROOT)
+            memory_root = quote(str(self.root))
             next_action = (
                 "Derive the Procedure from the current official docs and create a memory draft: "
                 f"{executable} memory draft procedure {service_id} --home {memory_root}"

@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Sequence
 
+from .compat import write_text
 from . import doc_cache, hub_contracts, lesson_find
 from .hub_contracts import GATE_VERSION, HEX40_RE as COMMIT_RE, REVISION_RE
 from .jev import ENDPOINT as JEV_ENDPOINT, MODEL as JEV_MODEL
@@ -1250,7 +1251,7 @@ class CommonsRepo:
 
     def commit_files(self, subject: str, trailers: Sequence[str]) -> str:
         message_file = self.path / ".git" / "PORTWRIGHT_COMMIT_MSG"
-        message_file.write_text(subject + "\n\n" + "\n".join(trailers) + "\n", encoding="utf-8")
+        write_text(message_file, subject + "\n\n" + "\n".join(trailers) + "\n")
         try:
             self.git("commit", "--allow-empty", "--no-verify", "-F", str(message_file))
         finally:

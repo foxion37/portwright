@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+
 import json
 import subprocess
 import tempfile
@@ -7,13 +9,16 @@ import unittest
 from datetime import date
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _launcher import cli_cmd, home_env, launcher_text  # noqa: E402
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin" / "portwright"
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([str(CLI), *args], capture_output=True, text=True)
+    return subprocess.run([*cli_cmd(), *args], capture_output=True, text=True)
 
 
 def valid_service(service_id: str = "vercel") -> str:
@@ -254,7 +259,7 @@ class ClientManagerInterfaceTests(unittest.TestCase):
             run = run_cli("client", "install", "hermes", "--home", str(ROOT), "--user-home", directory)
             installed = (user_home / ".hermes" / "SOUL.md").read_text(encoding="utf-8")
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn(f"{ROOT}/bin/portwright preflight", installed)
+        self.assertIn(f"{launcher_text(ROOT)} preflight", installed)
         self.assertNotIn("{{PORTWRIGHT_HOME}}", installed)
 
     def test_new_managed_clients_are_idempotent_and_preserve_user_text(self) -> None:
@@ -398,7 +403,7 @@ class ClientManagerInterfaceTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0)
         self.assertIn("ACTION-REQUIRED", run.stdout)
         self.assertIn("Cursor Settings", run.stdout)
-        self.assertIn(f"{ROOT}/bin/portwright preflight", run.stdout)
+        self.assertIn(f"{launcher_text(ROOT)} preflight", run.stdout)
         self.assertNotIn("{{PORTWRIGHT_HOME}}", run.stdout)
 
     def test_doctor_returns_failure_when_client_is_not_installed(self) -> None:

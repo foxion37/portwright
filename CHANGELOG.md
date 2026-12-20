@@ -7,11 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Native Windows support. `install.ps1` is a PowerShell one-liner (`irm .../install.ps1 | iex`); `bin/portwright.cmd` and `bin/portwright.py` run the CLI from PowerShell, cmd and Git Bash in Python's UTF-8 mode, and `install.sh` works under Git Bash. Clients start the MCP servers with Python on `bin/portwright.py` (Node cannot start a `.cmd` without a shell), skill folders fall back to directory junctions when symlinks are refused, and CLI processes join their Client's MCP session through the Windows process table. A Windows CI job runs the unit tests, both installers and the installed command.
+
 ### Changed
 - Guides now describe the public Hub as it runs today: anonymous lookup of verified Lessons is open (what `setup` turns on), submitting stays invite-only, and the live SECRETS and INJECTION acceptance runs passed. They previously called the whole Hub invite-only and those runs unresolved. The install guide's release-tag examples now use `v4.6.1`.
 - Every CLI option and subcommand now has `--help` text, so `portwright <command> --help` explains each argument (where the content home defaults to, what `--intent` values mean, what a draft path is).
 - The public CONTRIBUTING and AGENTS guides no longer describe the Hub submission path as planned for M2; they point to the live MCP submission tools (invite token required) and note that lookup needs none.
 - README is now a short start page: a three-minute install for beginners at the top, then install, use and links. The full walk-through, how it works and credits moved to `docs/guide.md` (Korean: `docs/guide_KR.md`), which the public export now includes.
+- `portwright status` (the HTML page and `--text`) is now in English unless your `LANG` starts with `ko`, the same rule `report` and `notify` use; `--lang ko|en` picks one. The page and its title were always Korean before. `report --open` writes the page in the report's language, and `status --open` now opens the page on Windows too.
 - Messages an agent or user reads from the CLI are now English, like the rest of its output: `preflight`'s next action (CLI and MCP), the Cursor doctor and install text, and the SessionStart drift warning.
 
 ### Fixed

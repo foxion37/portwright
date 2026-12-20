@@ -65,7 +65,7 @@ class NotifyTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.home = Path(self.tmp.name)
+        self.home = Path(self.tmp.name).resolve()
         (self.home / "_local").mkdir()
         self.write_config(CONFIG)
         env = mock.patch.dict(os.environ, ENV)

@@ -49,7 +49,9 @@ class RemoteSkills:
             token = self.token_file.read_text(encoding="utf-8").strip()
         except (OSError, UnicodeError):
             raise ValueError("token_file_invalid") from None
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or not token or re.search(r"\s", token):
+        # Windows keeps file privacy in ACLs, not mode bits, so the group/other check is POSIX only.
+        private = os.name == "nt" or not info.st_mode & 0o077
+        if not stat.S_ISREG(info.st_mode) or not private or not token or re.search(r"\s", token):
             raise ValueError("token_file_invalid")
         return token
 

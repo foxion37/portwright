@@ -1,10 +1,15 @@
 """Shared helpers for the 2.0.0 test modules (profiles, freshness, tier, browser)."""
 from __future__ import annotations
 
+import sys
+
 import json
 import os
 import subprocess
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _launcher import cli_cmd, home_env, launcher_text  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,7 +21,7 @@ def run_cli(*args: str, fixtures: Path | None = FIXTURES) -> subprocess.Complete
     env = {k: v for k, v in os.environ.items() if k not in {"TYPESAFE_API_KEY", "PORTWRIGHT_JEV_FIXTURES"}}
     if fixtures is not None:
         env["PORTWRIGHT_JEV_FIXTURES"] = str(fixtures)
-    return subprocess.run([str(CLI), *args], capture_output=True, text=True, env=env)
+    return subprocess.run([*cli_cmd(), *args], capture_output=True, text=True, env=env)
 
 
 def preflight_json(*args: str, fixtures: Path | None = FIXTURES) -> dict:

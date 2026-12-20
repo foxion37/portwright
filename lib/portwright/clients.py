@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Sequence
 
+from .compat import IS_WINDOWS, is_dir_link, launcher, launcher_text, make_dir_link, quote, remove_dir_link, shown_command
 from .contracts import PACKAGE_ROOT, resource_path
 
 try:
@@ -24,6 +25,19 @@ END = "<!-- portwright:end -->"
 MCP_START = "# portwright:mcp:start"
 MCP_END = "# portwright:mcp:end"
 MCP_SERVERS = ("portwright", "portwright-skills")
+
+
+def mcp_launch() -> tuple[str, list[str]]:
+    """Command and leading args a Client uses to start a Portwright MCP server.
+
+    POSIX Clients run the shell launcher. On Windows, Clients spawn programs without a shell,
+    and Node-based ones cannot start a .cmd that way, so they run this Python on the launcher
+    script directly, in UTF-8 mode like `bin/portwright.cmd`."""
+    if IS_WINDOWS:
+        import sys
+
+        return sys.executable, ["-I", "-X", "utf8", str(PACKAGE_ROOT / "bin" / "portwright.py")]
+    return str(PACKAGE_ROOT / "bin" / "portwright"), []
 OPENCODE_SCHEMA = "https://opencode.ai/config.json"
 _JSONC_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.DOTALL)
 OMP_EXTENSION_MARKER = "// @portwright-managed"
@@ -336,20 +350,20 @@ class ClientManager:
         for skill in ("portwright-tool-use", "portwright-tool-memory"):
             source = PACKAGE_ROOT / "skills" / skill
             destination = destination_root / skill
-            if destination.is_symlink() and destination.resolve() == source.resolve():
+            if is_dir_link(destination) and destination.resolve() == source.resolve():
                 continue
-            if destination.exists() or destination.is_symlink():
+            if destination.exists() or is_dir_link(destination):
                 raise RuntimeError(f"refusing to replace existing skill path: {destination}")
-            destination.symlink_to(source, target_is_directory=True)
+            make_dir_link(source, destination)
 
     def _preflight_skill_links(self, client_id: str) -> None:
         destination_root = self._skill_root(client_id)
         for skill in ("portwright-tool-use", "portwright-tool-memory"):
             source = PACKAGE_ROOT / "skills" / skill
             destination = destination_root / skill
-            if destination.is_symlink() and destination.resolve() == source.resolve():
+            if is_dir_link(destination) and destination.resolve() == source.resolve():
                 continue
-            if destination.exists() or destination.is_symlink():
+            if destination.exists() or is_dir_link(destination):
                 raise RuntimeError(f"refusing to replace existing skill path: {destination}")
 
     def _remove_skill_links(self, client_id: str) -> None:
@@ -357,8 +371,8 @@ class ClientManager:
         for skill in ("portwright-tool-use", "portwright-tool-memory"):
             destination = destination_root / skill
             source = PACKAGE_ROOT / "skills" / skill
-            if destination.is_symlink() and destination.resolve() == source.resolve():
-                destination.unlink()
+            if is_dir_link(destination) and destination.resolve() == source.resolve():
+                remove_dir_link(destination)
 
     def _omp_extension_source(self) -> Path:
         return resource_path(self.root, "install/omp-plugin/extensions/portwright.ts")
@@ -384,7 +398,7 @@ class ClientManager:
     def _omp_extension_bytes(self) -> bytes:
         """Shipped extension with the runtime CLI path of THIS install substituted in."""
         raw = self._omp_extension_source().read_bytes()
-        binary = (PACKAGE_ROOT / "bin" / "portwright").as_posix().encode("utf-8")
+        binary = launcher(PACKAGE_ROOT).as_posix().encode("utf-8")
         return raw.replace(b"__PORTWRIGHT_BIN__", binary)
 
     def _preflight_omp_extension(self) -> None:
@@ -440,8 +454,10 @@ class ClientManager:
 
     def _canonical_block(self) -> str:
         template = resource_path(self.root, "install/snippets/portwright.block.md").read_text(encoding="utf-8")
-        option = f" --home {shlex.quote(str(self.root))}" if self.root != PACKAGE_ROOT else ""
-        return (template.replace("{{PORTWRIGHT_HOME}}", shlex.quote(str(PACKAGE_ROOT)))
+        option = f" --home {quote(str(self.root))}" if self.root != PACKAGE_ROOT else ""
+        if IS_WINDOWS:
+            template = template.replace("{{PORTWRIGHT_HOME}}/bin/portwright", shown_command(PACKAGE_ROOT))
+        return (template.replace("{{PORTWRIGHT_HOME}}", quote(str(PACKAGE_ROOT)))
                 .replace("{{CONTENT_HOME_FLAG}}", option).strip())
 
     def _install_managed_block(self, target: Path, *, preamble: str | None = None) -> None:
@@ -480,9 +496,12 @@ class ClientManager:
         return match.group(0).strip() if match else None
 
     def _hook_command(self) -> str:
-        command = f"bash {shlex.quote(str(PACKAGE_ROOT / 'install' / 'portwright-reminder.sh'))}"
+        # Claude Code runs hooks with bash (Git Bash on Windows), so POSIX quoting and forward slashes.
+        script = PACKAGE_ROOT / "install" / "portwright-reminder.sh"
+        command = f"bash {shlex.quote(script.as_posix() if IS_WINDOWS else str(script))}"
         if self.root != PACKAGE_ROOT:
-            command = f"PORTWRIGHT_HOME={shlex.quote(str(self.root))} {command}"
+            home = self.root.as_posix() if IS_WINDOWS else str(self.root)
+            command = f"PORTWRIGHT_HOME={shlex.quote(home)} {command}"
         return command
 
     def _install_claude_hook(self, target: Path) -> None:
@@ -554,11 +573,11 @@ class ClientManager:
         return False
 
     def _mcp_entries(self, mcp: McpSpec) -> dict[str, dict[str, object]]:
-        command = str(PACKAGE_ROOT / "bin" / "portwright")
+        command, prefix = mcp_launch()
         home = str(self.root)
         launches = {
-            "portwright": ["mcp", "--home", home],
-            "portwright-skills": ["skills", "serve", "--home", home],
+            "portwright": [*prefix, "mcp", "--home", home],
+            "portwright-skills": [*prefix, "skills", "serve", "--home", home],
         }
         entries: dict[str, dict[str, object]] = {}
         for name in MCP_SERVERS:
@@ -734,7 +753,7 @@ class ClientManager:
         if not spec.mcp or spec.mcp.format != "opencode":
             return health
         path = self._safe_path(spec.mcp.target)
-        exe = str(PACKAGE_ROOT / "bin" / "portwright")
+        exe = launcher_text(PACKAGE_ROOT)
         home = str(self.root)
         if remove:
             present = [candidate for candidate in (path, self._opencode_jsonc(path))
@@ -749,8 +768,8 @@ class ClientManager:
             if not self._opencode_jsonc(path).exists() and self._opencode_document(path) is not None:
                 return health
             commands = [
-                f"opencode mcp add portwright --global -- {shlex.quote(exe)} mcp --home {shlex.quote(home)}",
-                f"opencode mcp add portwright-skills --global -- {shlex.quote(exe)} skills serve --home {shlex.quote(home)}",
+                f"opencode mcp add portwright --global -- {quote(exe)} mcp --home {quote(home)}",
+                f"opencode mcp add portwright-skills --global -- {quote(exe)} skills serve --home {quote(home)}",
             ]
         return ClientHealth(health.client_id, "action-required",
                             f"{health.detail}; {path.name} left unchanged, run: {'; '.join(commands)}")

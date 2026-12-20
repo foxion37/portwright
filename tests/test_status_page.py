@@ -19,7 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from portwright import cli  # noqa: E402
 from portwright.clients import ClientManager  # noqa: E402
 
-HEADINGS = ["요약", "호스트·Client 연결", "최근 세션", "많이 쓴 서비스", "신선도 주의", "최근 학습 근거"]
+HEADINGS = ["Summary", "Hosts and Clients", "Recent sessions", "Most-used services", "Freshness warnings", "Recent learning evidence"]
+HEADINGS_KO = ["요약", "호스트·Client 연결", "최근 세션", "많이 쓴 서비스", "신선도 주의", "최근 학습 근거"]
 
 
 def run(*argv: str) -> tuple[int, str]:
@@ -43,7 +44,7 @@ def seed(home: Path) -> None:
 
 
 class StatusPageTest(unittest.TestCase):
-    def render(self, with_config: bool) -> str:
+    def render(self, with_config: bool, *extra: str, lang_env: str = "C") -> str:
         with tempfile.TemporaryDirectory() as tmp:
             home, user = Path(tmp) / "home", Path(tmp) / "user"
             home.mkdir()
@@ -51,7 +52,8 @@ class StatusPageTest(unittest.TestCase):
             seed(home)
             if with_config:
                 (home / "portwright.json").write_text(json.dumps({"version": 1, "hosts": {"mini": {"clients": ["oh-my-pi"]}}}), encoding="utf-8")
-            code, out = run("status", "--home", str(home), "--user-home", str(user))
+            with mock.patch.dict(os.environ, {"LANG": lang_env}):
+                code, out = run("status", "--home", str(home), "--user-home", str(user), *extra)
             self.assertEqual(code, 0)
             page = Path(out.strip())
             self.assertEqual(page, (home / "_local" / "status.html").resolve())
@@ -65,14 +67,29 @@ class StatusPageTest(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
         self.assertIn("abc123", html)
         self.assertIn("old.md", html)
-        self.assertIn("unknown 2회 반복", html)
+        self.assertIn("unknown 2x repeated", html)
+        self.assertIn('<html lang="en">', html)
+        self.assertIn("<title>Portwright status</title>", html)
+        self.assertIsNone(re.search(r"[\uac00-\ud7a3]", html))
         self.assertIsNone(re.search(r"(?:src|href)=|url\(|@import|https?://", html))
 
     def test_missing_config_renders_hint(self) -> None:
         html = self.render(False)
-        self.assertIn("portwright.json 이 없습니다", html)
+        self.assertIn("No portwright.json yet", html)
         for heading in HEADINGS:
             self.assertIn(f"<h2>{heading}</h2>", html)
+
+    def test_korean_page_by_flag_or_locale(self) -> None:
+        for html in (self.render(True, "--lang", "ko"), self.render(True, lang_env="ko_KR.UTF-8")):
+            self.assertIn('<html lang="ko">', html)
+            self.assertIn("<title>Portwright 현황</title>", html)
+            self.assertIn("unknown 2회 반복", html)
+            for heading in HEADINGS_KO:
+                self.assertIn(f"<h2>{heading}</h2>", html)
+
+    def test_lang_flag_beats_korean_locale(self) -> None:
+        html = self.render(False, "--lang", "en", lang_env="ko_KR.UTF-8")
+        self.assertIn("<title>Portwright status</title>", html)
 
     def _page(self, client: str, prepare) -> str:
         with tempfile.TemporaryDirectory() as tmp:
@@ -116,28 +133,28 @@ class RootResolutionTest(unittest.TestCase):
             real = base / "content"
             real.mkdir()
             self._configure(base, str(real) + "\n")
-            with mock.patch.dict(os.environ, {"HOME": str(base), "PORTWRIGHT_HOME": ""}):
+            with mock.patch.dict(os.environ, {"HOME": str(base), "USERPROFILE": str(base), "PORTWRIGHT_HOME": ""}):
                 self.assertEqual(cli._root(None), real.resolve())
 
     def test_content_home_missing_path_falls_through(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             self._configure(base, str(base / "missing") + "\n")
-            with mock.patch.dict(os.environ, {"HOME": str(base), "PORTWRIGHT_HOME": ""}):
+            with mock.patch.dict(os.environ, {"HOME": str(base), "USERPROFILE": str(base), "PORTWRIGHT_HOME": ""}):
                 self.assertEqual(cli._root(None), cli.PACKAGE_ROOT)
 
     def test_content_home_missing_file_falls_through(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             (base / ".config" / "portwright").mkdir(parents=True)
-            with mock.patch.dict(os.environ, {"HOME": str(base), "PORTWRIGHT_HOME": ""}):
+            with mock.patch.dict(os.environ, {"HOME": str(base), "USERPROFILE": str(base), "PORTWRIGHT_HOME": ""}):
                 self.assertEqual(cli._root(None), cli.PACKAGE_ROOT)
 
     def test_content_home_empty_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             self._configure(base, "   \n")
-            with mock.patch.dict(os.environ, {"HOME": str(base), "PORTWRIGHT_HOME": ""}):
+            with mock.patch.dict(os.environ, {"HOME": str(base), "USERPROFILE": str(base), "PORTWRIGHT_HOME": ""}):
                 self.assertEqual(cli._root(None), cli.PACKAGE_ROOT)
 
     def test_home_arg_wins_over_env_and_file(self) -> None:
@@ -150,7 +167,7 @@ class RootResolutionTest(unittest.TestCase):
             file_home = base / "file"
             file_home.mkdir()
             self._configure(base, str(file_home) + "\n")
-            with mock.patch.dict(os.environ, {"HOME": str(base), "PORTWRIGHT_HOME": str(env)}):
+            with mock.patch.dict(os.environ, {"HOME": str(base), "USERPROFILE": str(base), "PORTWRIGHT_HOME": str(env)}):
                 self.assertEqual(cli._root(str(arg)), arg.resolve())
 
     def test_env_wins_over_file(self) -> None:
@@ -161,7 +178,7 @@ class RootResolutionTest(unittest.TestCase):
             file_home = base / "file"
             file_home.mkdir()
             self._configure(base, str(file_home) + "\n")
-            with mock.patch.dict(os.environ, {"HOME": str(base), "PORTWRIGHT_HOME": str(env)}):
+            with mock.patch.dict(os.environ, {"HOME": str(base), "USERPROFILE": str(base), "PORTWRIGHT_HOME": str(env)}):
                 self.assertEqual(cli._root(None), env.resolve())
 
 
@@ -206,13 +223,19 @@ class StatusJsonTextTest(unittest.TestCase):
     def test_text_summary(self) -> None:
         home, user = self._fixture()
         try:
-            code, out = run("status", "--text", "--home", home, "--user-home", user)
+            with mock.patch.dict(os.environ, {"LANG": "C"}):
+                code, out = run("status", "--text", "--home", home, "--user-home", user)
+            self.assertEqual(code, 0)
+            self.assertIn("procedures 1", out)
+            self.assertIn("lessons 0", out)
+            self.assertIn("stale notes 1", out)
+            self.assertIn("sessions 1", out)
+            self.assertIn("preflight 2", out)
+            self.assertIn("Full status: portwright status --open", out)
+            code, out = run("status", "--text", "--lang", "ko", "--home", home, "--user-home", user)
             self.assertEqual(code, 0)
             self.assertIn("절차 1", out)
-            self.assertIn("교훈 0", out)
             self.assertIn("오래된 노트 1", out)
-            self.assertIn("세션 1", out)
-            self.assertIn("preflight 2", out)
             self.assertIn("전체 현황: portwright status --open", out)
             self.assertFalse((Path(home) / "_local" / "status.html").exists())
         finally:
@@ -267,7 +290,7 @@ class ContentHomeRelativeTest(unittest.TestCase):
             cfg = base / ".config" / "portwright"
             cfg.mkdir(parents=True)
             (cfg / "content-home").write_text("content\n", encoding="utf-8")
-            with mock.patch.dict(os.environ, {"HOME": str(base), "PORTWRIGHT_HOME": ""}):
+            with mock.patch.dict(os.environ, {"HOME": str(base), "USERPROFILE": str(base), "PORTWRIGHT_HOME": ""}):
                 self.assertEqual(cli._root(None), real.resolve())
                 other = base / "other"
                 other.mkdir()

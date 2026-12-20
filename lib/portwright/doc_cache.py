@@ -287,7 +287,7 @@ def _write_cache(root: Path, path: Path, record: dict) -> None:
         raise RuntimeError(issue)
     descriptor, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
             handle.write(json.dumps(record, ensure_ascii=False))
         issue = _path_issue(root, path)
         if issue:

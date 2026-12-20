@@ -9,7 +9,7 @@ import stat
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -37,6 +37,43 @@ def urlopen(request, *, timeout=20):
 
 
 
+# POSIX pins each directory by descriptor (dir_fd). Windows has no dir_fd, so there each
+# ancestor is checked for links with lstat and paths are used; a "parent" is then a Path.
+_DIR_FD = os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY")
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_BINARY = getattr(os, "O_BINARY", 0)
+
+
+def _is_link(path: Path) -> bool:
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    # Symlinks and junctions only: OneDrive and other cloud files carry other reparse tags.
+    tag = getattr(info, "st_reparse_tag", 0)
+    return stat.S_ISLNK(info.st_mode) or tag in (0xA000000C, 0xA0000003)
+
+
+def _open(name: str, flags: int, mode: int, parent) -> int:
+    if _DIR_FD:
+        return os.open(name, flags | _NOFOLLOW, mode, dir_fd=parent)
+    path = parent / name
+    if _is_link(path):
+        raise ValueError("symlink Hub file")
+    return os.open(path, flags | _BINARY, mode)
+
+
+def _at(name: str, parent):
+    """`name` relative to `parent`, as the dir_fd keyword or a joined path."""
+    return (name, {"dir_fd": parent}) if _DIR_FD else (parent / name, {})
+
+
+def _fsync_dir(parent) -> None:
+    if _DIR_FD:
+        os.fsync(parent)
+
+
 def _parts(relative: str) -> list[str]:
     if not relative or relative.startswith("/") or "\\" in relative or any(p in ("", ".", "..") for p in relative.split("/")):
         raise ValueError("unsafe Hub path")
@@ -47,6 +84,25 @@ def _parts(relative: str) -> list[str]:
 def _parent(root: Path, relative: str, *, create: bool = False):
     """Pin every ancestor; no pathname is followed after it has been checked."""
     parts = _parts(relative)
+    if not _DIR_FD:
+        current = Path(root)
+        if _is_link(current) or not current.is_dir():
+            raise FileNotFoundError(str(current)) if not current.exists() else ValueError("symlink or invalid Hub directory")
+        for part in parts[:-1]:
+            current = current / part
+            if create:
+                try:
+                    os.mkdir(current)
+                except FileExistsError:
+                    pass
+            if _is_link(current):
+                raise ValueError("symlink or invalid Hub directory")
+            if not current.is_dir():
+                if current.exists():
+                    raise ValueError("symlink or invalid Hub directory")
+                raise FileNotFoundError(str(current))
+        yield current, parts[-1]
+        return
     opened = []
     try:
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -80,7 +136,7 @@ def _read_bytes(root: Path, relative: str) -> bytes | None:
     try:
         with _parent(root, relative) as (parent, name):
             try:
-                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+                fd = _open(name, os.O_RDONLY | _NONBLOCK, 0o777, parent)
             except OSError as error:
                 if error.errno == errno.ELOOP:
                     raise ValueError("symlink Hub file") from None
@@ -94,26 +150,30 @@ def _read_bytes(root: Path, relative: str) -> bytes | None:
 
 
 def _write_new(root: Path, relative: str, data: bytes) -> None:
-    _mkdir(root, str(Path(relative).parent))
+    _mkdir(root, str(PurePosixPath(relative).parent))
     with _parent(root, relative) as (parent, name):
-        with os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent), "wb") as stream:
+        with os.fdopen(_open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, parent), "wb") as stream:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.fsync(parent)
+        _fsync_dir(parent)
 
 
 def _unlink(root: Path, relative: str) -> None:
     with _parent(root, relative) as (parent, name):
-        os.unlink(name, dir_fd=parent)
-        os.fsync(parent)
+        target, kw = _at(name, parent)
+        os.unlink(target, **kw)
+        _fsync_dir(parent)
 
 
 def _replace(root: Path, source: str, destination: str) -> None:
     with _parent(root, source) as (from_fd, from_name):
         with _parent(root, destination) as (to_fd, to_name):
-            os.replace(from_name, to_name, src_dir_fd=from_fd, dst_dir_fd=to_fd)
-            os.fsync(to_fd)
+            if _DIR_FD:
+                os.replace(from_name, to_name, src_dir_fd=from_fd, dst_dir_fd=to_fd)
+            else:
+                os.replace(from_fd / from_name, to_fd / to_name)
+            _fsync_dir(to_fd)
 
 
 def _read_json(root: Path, relative: str):
@@ -123,8 +183,9 @@ def _read_json(root: Path, relative: str):
 
 def _rmdir(root: Path, relative: str) -> None:
     with _parent(root, relative) as (parent, name):
-        os.rmdir(name, dir_fd=parent)
-        os.fsync(parent)
+        target, kw = _at(name, parent)
+        os.rmdir(target, **kw)
+        _fsync_dir(parent)
 
 
 def _cleanup(root: Path, hub: str, protected: set[str]) -> None:
@@ -151,7 +212,8 @@ def _cleanup(root: Path, hub: str, protected: set[str]) -> None:
             for path in paths:
                 try:
                     with _parent(root, path) as (parent, leaf):
-                        mode = os.stat(leaf, dir_fd=parent, follow_symlinks=False).st_mode
+                        target, kw = _at(leaf, parent)
+                        mode = os.stat(target, follow_symlinks=False, **kw).st_mode
                 except FileNotFoundError:
                     continue
                 if not stat.S_ISREG(mode):
@@ -321,14 +383,15 @@ def _get(url: str, token: str, trial: bool) -> dict:
 def _lock(root: Path):
     _mkdir(root, "_local/hub")
     with _parent(root, "_local/hub/sync.lock") as (parent, name):
-        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+        fd = _open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, parent)
         try:
             os.write(fd, str(os.getpid()).encode())
             os.fsync(fd)
             yield
         finally:
             os.close(fd)
-            os.unlink(name, dir_fd=parent)
+            target, kw = _at(name, parent)
+            os.unlink(target, **kw)
 
 
 def snapshot(root: Path, hub: str | None = None, *, include_trial: bool = False) -> tuple[dict | None, list[tuple[dict, str]]]:

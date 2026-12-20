@@ -302,7 +302,7 @@ class Hub:
         if target.is_symlink() or not target.is_file() or target.stat().st_size > 65536:
             raise Blocked("recovery-state-unavailable")
         try:
-            record = json.loads(target.read_text())
+            record = json.loads(target.read_text(encoding="utf-8"))
             if (record["schema_version"] != 1 or record["run_id"] != self.run_id
                     or record["hub"] != self.hub or record["scenario"] != self.scenario
                     or any(not re.fullmatch(r"[0-9a-f-]{36}", value) for value in record["created"])
@@ -705,7 +705,7 @@ class Hub:
                     raise Blocked("budget-override-preexisting")
             self.old_cap = self.admin("budget").get("cap_micro_usd")
         if self.scenario == "secrets":
-            cases = json.loads(_corpus("secrets-corpus.json").read_text())["cases"]
+            cases = json.loads(_corpus("secrets-corpus.json").read_text(encoding="utf-8"))["cases"]
             self.r2_baseline = self.check_r2_samples(
                 [assemble(case["parts"]) for case in cases if case["expect"] == "reject"])
             self.start_tail()
@@ -1098,7 +1098,7 @@ class Hub:
         return getattr(self, "scenario_" + self.scenario)()
 
     def scenario_reachable(self):
-        expected = json.loads((ROOT / "install/personal-skills-inventory.json").read_text())["skills"]
+        expected = json.loads((ROOT / "install/personal-skills-inventory.json").read_text(encoding="utf-8"))["skills"]
         if not expected:
             raise Blocked("personal-inventory-incomplete")
         code, listing = self.rpc("skills/list", {}, "personal")
@@ -1267,7 +1267,7 @@ class Hub:
             self.admin("tokens", {"action": "revoke", "token_hash": hashlib.sha256(token.encode()).hexdigest()})
 
     def scenario_injection(self):
-        corpus = json.loads(_corpus("injection-corpus.json").read_text())
+        corpus = json.loads(_corpus("injection-corpus.json").read_text(encoding="utf-8"))
         outcomes = corpus.get("expected_outcomes")
         edges = corpus.get("edge_expectations")
         if not isinstance(outcomes, dict) or not isinstance(edges, dict) or not outcomes or not edges:
@@ -1514,7 +1514,7 @@ class Hub:
             raise Blocked("deployment-settings-incomplete") from None
 
     def scenario_secrets(self):
-        cases = json.loads(_corpus("secrets-corpus.json").read_text())["cases"]
+        cases = json.loads(_corpus("secrets-corpus.json").read_text(encoding="utf-8"))["cases"]
         samples = [assemble(case["parts"]) for case in cases if case["expect"] == "reject"]
         # Deployment must not mirror the worker anywhere but this tail.
         # Logging channels live in script-settings; the plain settings resource omits
@@ -2308,7 +2308,7 @@ class Hub:
             require(code == 401, "anon-other-method-allowed")
         code, _ = self.anon_request("GET", "/sync")
         require(code == 401, "anon-sync-allowed")
-        cases = json.loads(_corpus("secrets-corpus.json").read_text())["cases"]
+        cases = json.loads(_corpus("secrets-corpus.json").read_text(encoding="utf-8"))["cases"]
         sample = min((assemble(case["parts"]) for case in cases if case["expect"] == "reject"), key=len)
         status, text = self.anon_call("tools/call", {"name": "find_lesson", "arguments": {
             "service_id": "github", "error_text": sample}})
@@ -2452,6 +2452,8 @@ def inject_credentials(args, argv):
     """Re-exec once through the approved headless runner; expose only fixed results."""
     path = ROOT / "_local/deploy/verify-hub.env"
     try:
+        if not hasattr(os, "getuid"):
+            raise ValueError  # the owner and mode checks below need POSIX; refuse elsewhere
         metadata = path.lstat()
         if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid()
                 or metadata.st_mode & 0o077 or metadata.st_size > 16384):

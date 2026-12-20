@@ -21,6 +21,9 @@ from portwright.report import collect_report, lesson_summary, render_report_text
 from portwright.status_page import render_status  # noqa: E402
 from tests._v2 import write_service  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _launcher import cli_cmd, home_env, launcher_text  # noqa: E402
+
 TODAY = date(2026, 12, 4)
 KO = "벨셀 환경변수는 범위를 맞춰서 넣어요"
 EN = "Vercel env: match the scope"
@@ -59,7 +62,7 @@ def row(day: date = TODAY, **fields: object) -> dict:
 def cli(*args: str, **env: str) -> subprocess.CompletedProcess[str]:
     merged = {key: value for key, value in os.environ.items() if key not in {"TYPESAFE_API_KEY", "LANG"}}
     merged.update(env)
-    return subprocess.run([str(ROOT / "bin" / "portwright"), *args], capture_output=True, text=True, env=merged)
+    return subprocess.run([*cli_cmd(), *args], capture_output=True, text=True, env=merged)
 
 
 class Home(unittest.TestCase):
@@ -302,7 +305,12 @@ class McpAndPageTests(Home):
     def test_status_page_leads_with_the_lessons_section_and_escapes_summaries(self) -> None:
         lesson(self.home, "failures/2026-12-03-vercel-xss.md", summary="<b>굵게</b> 하지 마요", summary_en="No <b>")
         ledger(self.home, [row(date.today(), lessons=["failures/2026-12-03-vercel-xss.md"], state="ready")])
-        page = render_status(self.home)
+        english = render_status(self.home)
+        self.assertLess(english.index("<h2>Lessons read ahead</h2>"), english.index("<h2>Summary</h2>"))
+        self.assertIn("<th>Lesson</th><th>Service</th><th>Reads</th>", english)
+        self.assertIn("No &lt;b&gt;", english)
+        self.assertNotIn("No <b>", english)
+        page = render_status(self.home, lang="ko")
         self.assertLess(page.index("미리 읽은 교훈"), page.index("<h2>요약</h2>"))
         self.assertIn("<th>교훈</th><th>서비스</th><th>읽은 횟수</th>", page)
         self.assertIn("ㅇㅇㅇ 프로젝트는 aaa@bbb.com 계정으로 써요", page)  # private summaries stay visible on this machine

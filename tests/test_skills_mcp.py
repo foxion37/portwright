@@ -89,9 +89,10 @@ class SkillsServerTest(unittest.TestCase):
         self.assertEqual([s["source"] for s in found["skills"]], ["local:codex"])
 
     def test_remote_configuration_errors_are_reported(self):
-        os.chmod(self.tmp / "token", 0o644)
-        found = self.payload(self.session([("search_skills", {"query": "aim"})])[0])[1]
-        self.assertEqual(found["remote_error"], "token_file_invalid")
+        if os.name != "nt":  # Windows keeps file privacy in ACLs, not mode bits
+            os.chmod(self.tmp / "token", 0o644)
+            found = self.payload(self.session([("search_skills", {"query": "aim"})])[0])[1]
+            self.assertEqual(found["remote_error"], "token_file_invalid")
         out = io.StringIO()
         config = SkillsConfig(local={"codex": self.codex}, remote_url="http://insecure.example/mcp", token_file=self.tmp / "token")
         skills_mcp.serve_config(config, stdin=io.StringIO(json.dumps(

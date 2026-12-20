@@ -11,6 +11,9 @@ from pathlib import Path
 
 from tests._v2 import write_profile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _launcher import cli_cmd, home_env, launcher_text  # noqa: E402
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,18 +27,17 @@ class OutsideUserTest(unittest.TestCase):
             home.mkdir()
             project.mkdir()
             write_profile(home, "demo", project, github="demo-account", db=None)
-            env = {
-                "HOME": str(home),
+            env = home_env({
                 "PATH": os.path.dirname(sys.executable) + os.pathsep + os.defpath,
                 "PYTHONDONTWRITEBYTECODE": "1",
-            }
+            }, home)
             for name in ("inspect", "json", "portwright"):
                 with self.subTest(module=name):
                     shadow = project / f"{name}.py"
                     shadow.write_text("raise RuntimeError('project module imported')\n")
                     try:
                         result = subprocess.run(
-                            [str(ROOT / "bin/portwright"), "preflight", "unconfigured-demo",
+                            [*cli_cmd(), "preflight", "unconfigured-demo",
                              "--home", str(home), "--json"],
                             cwd=project, env=env, text=True, capture_output=True,
                         )
@@ -59,13 +61,12 @@ class OutsideUserTest(unittest.TestCase):
             elsewhere.mkdir()
             exported = base / "export"
             clone = base / "unrelated-checkout"
-            env = {
-                "HOME": str(home),
+            env = home_env({
                 "PATH": os.environ.get("PATH", os.defpath),
                 "GIT_CONFIG_GLOBAL": os.devnull,
                 "GIT_CONFIG_NOSYSTEM": "1",
                 "PYTHONDONTWRITEBYTECODE": "1",
-            }
+            }, home)
             outputs: list[str] = []
 
             def run(*args: str, cwd: Path = elsewhere) -> str:
@@ -83,16 +84,19 @@ class OutsideUserTest(unittest.TestCase):
                 "commit", "-qm", "public export", cwd=exported)
             run("git", "clone", "-q", str(exported), str(clone))
 
-            cli = str(clone / "bin" / "portwright")
+            cli = cli_cmd(clone)
             for client in ("claude-code", "codex"):
-                self.assertIn(f"[OK] {client}:", run(cli, "client", "install", client))
-                self.assertIn(f"[OK] {client}:", run(cli, "client", "doctor", client))
+                self.assertIn(f"[OK] {client}:", run(*cli, "client", "install", client))
+                self.assertIn(f"[OK] {client}:", run(*cli, "client", "doctor", client))
 
-            decision = json.loads(run(cli, "preflight", "outside-user-unknown-service", "--json"))
+            decision = json.loads(run(*cli, "preflight", "outside-user-unknown-service", "--json"))
             self.assertEqual(decision["freshness"]["action"], "derive-required")
-            self.assertTrue(run(cli, "check", cwd=clone).strip().splitlines()[-1].endswith(", 0 failed"))
+            self.assertTrue(run(*cli, "check", cwd=clone).strip().splitlines()[-1].endswith(", 0 failed"))
 
             transcript = "".join(outputs)
+            # The test's own temp dirs may sit under the user's home (Windows keeps TEMP there).
+            for own in sorted({str(base), str(base.resolve())}, key=len, reverse=True):
+                transcript = transcript.replace(own, "<tmp>")
             for author_path in (str(ROOT), str(ROOT.parents[1]), str(Path.home()),
                                 "developer/tools/portwright"):
                 with self.subTest(author_path=author_path):

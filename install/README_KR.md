@@ -15,7 +15,7 @@ portwright는 앱이나 서버가 아니라 **마크다운 노트 + 스킬 2개 
 - **로컬 CLI는 `pip install`도 패키지도 외부 의존성도 없습니다.** 이 문서의 명령은
   표준 라이브러리만 씁니다. 별개로 게시/Hub 운영 도구(`scripts/`, `hub/`)는 설치에
   포함되지 않으며 Node.js나 YAML 모듈이 필요할 수 있습니다. 가상환경은 선택입니다.
-- macOS 또는 Linux와 POSIX 셸. Windows는 검증하지 않았습니다.
+- macOS 또는 Linux와 POSIX 셸, 또는 Windows 10/11(PowerShell, cmd, Git Bash). Windows CI에서 단위 테스트, 두 설치 프로그램, 설치된 명령을 확인합니다. 운영자용 Hub 검수 도구 `scripts/verify_hub.py`는 macOS/Linux 전용입니다.
 - 기본 로컬 워크플로(`check`, `preflight`, `memory`, `client`)는 자격 증명도 네트워크도
   필요 없습니다. `update`는 `origin`에 대한 `git` 접근이 필요합니다. Hub 동기화(`hub sync`,
   초대 전용. 익명 교훈 찾기는 토큰이 필요 없습니다)나 JEV 판정기를 설정하면 해당 기능은 네트워크와 별도 자격 증명을 쓰며
@@ -28,6 +28,14 @@ portwright는 앱이나 서버가 아니라 **마크다운 노트 + 스킬 2개 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/foxion37/portwright/main/install.sh | sh
 ```
+
+Windows에서는 PowerShell에서 한 줄로 설치합니다.
+
+```powershell
+irm https://raw.githubusercontent.com/foxion37/portwright/main/install.ps1 | iex
+```
+
+Windows에서는 `%USERPROFILE%\.local\share\portwright`(또는 `PORTWRIGHT_DIR`)에 clone하고, `%USERPROFILE%\.local\bin`에 작은 `portwright.cmd`를 만든 뒤 그 폴더를 사용자 PATH에 추가하고, 같은 `setup --yes`를 실행합니다. 명령은 PowerShell, cmd, Git Bash에서 모두 동작합니다(Git Bash에서는 `install.sh`도 됩니다). Python은 `py` 런처를, 없으면 `python`을 찾습니다. 특정 Python을 쓰려면 `PORTWRIGHT_PYTHON`을 설정하세요. Client는 그 Python으로 `bin/portwright.py`를 실행해 MCP 서버를 띄우므로, Python을 옮기거나 업그레이드하면 setup을 다시 실행하세요. Windows가 심볼릭 링크를 막으면 스킬 폴더는 디렉터리 정션으로 연결합니다.
 
 `${PORTWRIGHT_DIR:-$HOME/.local/share/portwright}`에 clone하고, `~/.local/bin/portwright` 링크를 만든 뒤(다른 곳을 가리키는 기존 링크는 그대로 둡니다) `portwright setup --yes`를 실행합니다. `setup`은 설정 디렉터리(`~/.claude`, `~/.codex`, `~/.gemini`, `~/.grok`, `~/.config/opencode`, `~/.omp/agent`, `~/.hermes`)로 설치된 에이전트를 찾아 이 호스트용으로 `portwright.json`에 기록하고, 하나씩 연결하며, `--no-hub`를 주지 않으면 공용 Hub 교훈 찾기를 켭니다. preflight는 실행하지 않으므로 사용 기록은 생기지 않습니다. 에이전트를 새로 설치한 뒤 다시 실행하면 새로 발견된 것만 추가합니다. 같은 한 줄을 다시 실행하면 `main`을 따라가는 설치가 업데이트됩니다(`PORTWRIGHT_REF=<tag>`로 릴리스를 고정).
 

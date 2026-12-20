@@ -12,12 +12,18 @@
 
 ## 3분 만에 시작하기
 
-코드를 몰라도 됩니다. 터미널에 한 줄을 붙여 넣을 수 있으면 충분하고, 비개발자도 그대로 따라 할 수 있습니다. macOS나 Linux, `git`, `python3` 3.9 이상, 그리고 이미 설치된 AI 에이전트가 하나 이상 필요합니다(Claude Code, Codex, Gemini CLI, Grok Build, OpenCode, Oh My Pi, Hermes 중 하나).
+코드를 몰라도 됩니다. 터미널에 한 줄을 붙여 넣을 수 있으면 충분하고, 비개발자도 그대로 따라 할 수 있습니다. macOS, Linux 또는 Windows, `git`, Python 3.9 이상, 그리고 이미 설치된 AI 에이전트가 하나 이상 필요합니다(Claude Code, Codex, Gemini CLI, Grok Build, OpenCode, Oh My Pi, Hermes 중 하나).
 
 1. **설치합니다.** 터미널에 다음 한 줄을 붙여 넣습니다.
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/foxion37/portwright/main/install.sh | sh
+   ```
+
+   Windows에서는 PowerShell에 다음 한 줄을 붙여 넣습니다.
+
+   ```powershell
+   irm https://raw.githubusercontent.com/foxion37/portwright/main/install.ps1 | iex
    ```
 
    이미 깔려 있는 에이전트를 찾아 연결합니다. 연결된 에이전트마다 `[OK] claude-code: ... mcp=ok`처럼 `[OK]` 줄이 하나씩 나옵니다.
@@ -30,7 +36,7 @@
 portwright report
 ```
 
-`portwright: command not found`가 나오면 셸 설정 파일에 `export PATH="$HOME/.local/bin:$PATH"`를 추가하거나(필요할 때 설치 프로그램이 이 줄을 알려 줍니다) `~/.local/bin/portwright report`로 실행하세요. 업데이트는 같은 설치 줄을 다시 실행하면 됩니다.
+`portwright: command not found`가 나오면 셸 설정 파일에 `export PATH="$HOME/.local/bin:$PATH"`를 추가하거나(필요할 때 설치 프로그램이 이 줄을 알려 줍니다) `~/.local/bin/portwright report`로 실행하세요. Windows에서는 설치 프로그램이 `%USERPROFILE%\.local\bin`을 사용자 PATH에 추가하니 새 터미널을 여세요. 업데이트는 같은 설치 줄을 다시 실행하면 됩니다.
 
 ## 쉬운 소개
 
