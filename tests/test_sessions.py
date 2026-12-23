@@ -198,7 +198,7 @@ class CliJoinTests(SessionTestCase):
         first = start_mcp_session(self.home, client="codex", client_version=None)
         self.addCleanup(end_mcp_session, first)
         client_pid = os.getppid()
-        sleeper = subprocess.Popen(["sleep", "30"])
+        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         self.addCleanup(sleeper.wait)
         self.addCleanup(sleeper.kill)
         second = self.write_pointer(client_pid, sleeper.pid, "second", "2999-01-01T00:00:00Z")
@@ -210,7 +210,7 @@ class CliJoinTests(SessionTestCase):
         self.assertFalse((pointer_dir(self.home) / f"{client_pid}-{os.getpid()}.json").exists())
 
     def test_the_nearest_ancestor_client_wins_over_a_newer_server_further_up(self) -> None:
-        sleeper = subprocess.Popen(["sleep", "30"])
+        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         self.addCleanup(sleeper.wait)
         self.addCleanup(sleeper.kill)
         self.write_pointer(4000, sleeper.pid, "near", "2000-01-01T00:00:00Z")
